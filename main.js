@@ -45,9 +45,9 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
-if (!SELFTEST && !app.requestSingleInstanceLock()) {
-  app.quit();
-}
+// a second copy brings the first one to the front and goes
+const FIRST = !!SELFTEST || app.requestSingleInstanceLock();
+if (!FIRST) app.quit();
 
 let win = null;
 let tray = null;
@@ -84,11 +84,16 @@ const TYPES = {
 
 // ---- media library (imported pictures / videos live in userData/media) ----
 const MEDIA_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'svg', 'ico', 'mp4', 'webm', 'mov', 'm4v', 'mkv', 'ogv'];
+const MAX_MEDIA = 2 ** 31 - 1; // what readFile and a blob take in one piece
+let copies = 0;
 const mediaDir = () => path.join(app.getPath('userData'), 'media');
 
 async function importFile(file) {
   const ext = path.extname(file).slice(1).toLowerCase();
   if (!MEDIA_EXT.includes(ext)) return { error: `unsupported file type .${ext}`, name: path.basename(file) };
+  const { size } = await fs.promises.stat(file);
+  if (!size) return { error: 'the file is empty', name: path.basename(file) };
+  if (size > MAX_MEDIA) return { error: 'the file is over 2 gb', name: path.basename(file) };
   fs.mkdirSync(mediaDir(), { recursive: true });
   const hash = crypto.createHash('sha1');
   await new Promise((resolve, reject) => {
@@ -96,7 +101,16 @@ async function importFile(file) {
   });
   const id = `${hash.digest('hex').slice(0, 16)}.${ext}`;
   const dest = path.join(mediaDir(), id);
-  if (!fs.existsSync(dest)) await fs.promises.copyFile(file, dest);
+  if (!fs.existsSync(dest)) {
+    // under another name until it is whole, so a full disk can't leave half a file behind
+    const part = `${dest}.${process.pid}-${++copies}.part`;
+    try {
+      await fs.promises.copyFile(file, part);
+      await fs.promises.rename(part, dest);
+    } finally {
+      fs.rmSync(part, { force: true });
+    }
+  }
   return { id, name: path.basename(file, path.extname(file)) };
 }
 
@@ -105,6 +119,7 @@ async function importBytes(name, bytes) {
   if (!MEDIA_EXT.includes(ext)) return { error: `unsupported file type .${ext}`, name };
   fs.mkdirSync(mediaDir(), { recursive: true });
   const buf = Buffer.from(bytes);
+  if (!buf.length) return { error: 'the file is empty', name };
   const id = `${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16)}.${ext}`;
   const dest = path.join(mediaDir(), id);
   if (!fs.existsSync(dest)) await fs.promises.writeFile(dest, buf);
@@ -122,7 +137,12 @@ function deleteMedia(ids) {
 }
 
 function serveApp(req) {
-  const rel = decodeURIComponent(new URL(req.url).pathname);
+  let rel;
+  try {
+    rel = decodeURIComponent(new URL(req.url).pathname);
+  } catch {
+    return new Response('bad address', { status: 400 });
+  }
   let file;
   if (rel.startsWith('/media/')) {
     file = path.normalize(path.join(mediaDir(), path.basename(rel)));
@@ -139,10 +159,23 @@ function serveApp(req) {
 // ---- settings ----
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function loadSettings() {
+  settingsCache = {};
+  let text = null;
   try {
-    settingsCache = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-  } catch {
-    settingsCache = {};
+    text = fs.readFileSync(settingsFile(), 'utf8');
+  } catch {} // first start
+  if (text !== null) {
+    try {
+      const got = JSON.parse(text);
+      if (!got || typeof got !== 'object' || Array.isArray(got)) throw new Error('not a settings file');
+      settingsCache = got;
+    } catch (err) {
+      // start fresh, but keep the damaged file: somebody's scenes may still be in it
+      console.error('[settings] unreadable, starting fresh', err.message);
+      try {
+        fs.copyFileSync(settingsFile(), path.join(app.getPath('userData'), 'settings.broken.json'));
+      } catch {}
+    }
   }
   if (process.env.SCRAWL_SELFTEST_SETTINGS) {
     Object.assign(settingsCache, JSON.parse(process.env.SCRAWL_SELFTEST_SETTINGS));
@@ -151,17 +184,22 @@ function loadSettings() {
 }
 let saveTimer = null;
 function saveSettings(s) {
+  if (!s || typeof s !== 'object') return;
   settingsCache = s;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-      fs.writeFileSync(settingsFile() + '.tmp', JSON.stringify(s, null, 2));
-      fs.renameSync(settingsFile() + '.tmp', settingsFile());
-    } catch (err) {
-      console.error('[settings] save failed', err);
-    }
-  }, 250);
+  saveTimer = setTimeout(writeSettings, 250);
+}
+function writeSettings() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+    fs.writeFileSync(settingsFile() + '.tmp', JSON.stringify(settingsCache, null, 2), { flush: true });
+    fs.renameSync(settingsFile() + '.tmp', settingsFile());
+  } catch (err) {
+    console.error('[settings] save failed', err);
+  }
 }
 
 // ---- window ----
@@ -214,7 +252,14 @@ function createWindow() {
   win.webContents.on('console-message', (e) => {
     if (SELFTEST || !app.isPackaged) console.log(`[renderer] ${e.message}`);
   });
-  win.webContents.on('render-process-gone', (_e, d) => console.error('[renderer] gone', d.reason));
+  // without its page the window is empty and the camera stands still: load it again
+  let lastCrash = 0;
+  win.webContents.on('render-process-gone', (_e, d) => {
+    console.error('[renderer] gone', d.reason);
+    if (d.reason === 'clean-exit' || quitting || Date.now() - lastCrash < 10000) return;
+    lastCrash = Date.now();
+    setTimeout(() => win?.webContents.reload(), 500);
+  });
 }
 
 function showWindow() {
@@ -275,12 +320,13 @@ function setShortcuts(cfg) {
 }
 
 // ---- virtual camera (windows) ----
-function bundledVcamDir() {
-  return app.isPackaged ? path.join(process.resourcesPath, 'vcam') : path.join(ROOT, 'vcam');
-}
-function installedVcamDir() {
-  const base = process.env.LOCALAPPDATA || app.getPath('userData');
-  return path.join(base, 'scrawl', 'vcam', app.getVersion());
+const SYSTEM32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+const REG = path.join(SYSTEM32, 'reg.exe');
+const POWERSHELL = path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+const ARCHS = { x64: 'System32', x86: 'SysWOW64' };
+
+function bundledDll(arch) {
+  return path.join(app.isPackaged ? process.resourcesPath : ROOT, 'vcam', arch, 'scrawlcam.dll');
 }
 
 function run(file, args) {
@@ -291,10 +337,17 @@ function run(file, args) {
   });
 }
 
+function sha256(file) {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/** Where the camera is registered for everybody on this PC. HKLM: a program without admin rights can't write there. */
 async function registeredPath(view32) {
-  const args = ['query', `HKCR\\CLSID\\${CAM_CLSID}\\InprocServer32`, '/ve'];
-  if (view32) args.push('/reg:32');
-  const r = await run('reg.exe', args);
+  const r = await run(REG, ['query', `HKLM\\SOFTWARE\\Classes\\CLSID\\${CAM_CLSID}\\InprocServer32`, '/ve', view32 ? '/reg:32' : '/reg:64']);
   if (r.code !== 0) return null;
   const m = r.stdout.match(/REG_SZ\s+(.+)\s*$/m);
   return m ? m[1].trim() : null;
@@ -302,76 +355,84 @@ async function registeredPath(view32) {
 
 async function vcamStatus() {
   if (!IS_WIN) return { supported: false, platform: process.platform };
-  const bundled = bundledVcamDir();
-  const hasBundle = fs.existsSync(path.join(bundled, 'x64', 'scrawlcam.dll'));
+  const bundled = { x64: sha256(bundledDll('x64')), x86: sha256(bundledDll('x86')) };
   const [p64, p32] = await Promise.all([registeredPath(false), registeredPath(true)]);
-  const want = installedVcamDir();
-  const exists = (p) => !!p && fs.existsSync(p);
-  const current = (p) => !!p && path.normalize(p).toLowerCase().startsWith(want.toLowerCase());
-  const installed = exists(p64) && exists(p32);
-  // the sender must speak the same protocol as the registered filter
-  const senderDll = exists(p64) ? p64 : hasBundle ? path.join(bundled, 'x64', 'scrawlcam.dll') : null;
+  const found = { x64: p64 && sha256(p64), x86: p32 && sha256(p32) };
+  const installed = !!found.x64 && !!found.x86;
+  const safe = (p) => path.normalize(p).toLowerCase().startsWith(`${process.env.ProgramFiles || 'C:\\Program Files'}\\`.toLowerCase());
+  const outdated = installed && !(found.x64 === bundled.x64 && found.x86 === bundled.x86 && safe(p64) && safe(p32));
+  // the sender must speak the same protocol as the registered filter. our own
+  // copy will do when it is the same file: then "remove" can delete the other
+  const same = found.x64 === bundled.x64 || !found.x64;
   return {
-    supported: hasBundle,
+    supported: !!bundled.x64 && !!bundled.x86,
     platform: process.platform,
     installed,
-    partial: !installed && (exists(p64) || exists(p32)),
-    outdated: installed && !(current(p64) && current(p32)),
-    senderDll,
+    partial: !installed && (!!found.x64 || !!found.x86),
+    outdated,
+    senderDll: same ? bundled.x64 && bundledDll('x64') : p64,
   };
 }
 
-function copyVcam() {
-  const src = bundledVcamDir();
-  const dst = installedVcamDir();
-  for (const arch of ['x64', 'x86']) {
-    fs.mkdirSync(path.join(dst, arch), { recursive: true });
-    const to = path.join(dst, arch, 'scrawlcam.dll');
-    if (!fs.existsSync(to)) fs.copyFileSync(path.join(src, arch, 'scrawlcam.dll'), to);
-  }
-  return dst;
+/** A string for PowerShell. It takes the curly quotes for quotes too. */
+const quote = (s) => `'${String(s).replace(/['\u2018\u2019\u201a\u201b]/g, '$&$&')}'`;
+
+/**
+ * Registers or removes both filters behind one admin prompt. The files lie in
+ * the user's own folder, where any program can change them, so the part with
+ * admin rights reads each one once, checks it against the hash taken here,
+ * and writes those same bytes into Program Files. Only that copy gets
+ * registered. It calls .NET directly: PowerShell looks for commands in
+ * folders the user can write to.
+ */
+function vcamScript(remove, files) {
+  const list = files.map((f) => `@(${[f.arch, f.src, f.sha, ARCHS[f.arch]].map(quote).join(',')})`).join(',');
+  return [
+    `$ErrorActionPreference='Stop'`,
+    `try{$q=[string][char]34`,
+    `$base=[IO.Path]::Combine([Environment]::GetFolderPath('ProgramFiles'),'Scrawl Camera')`,
+    `$bad=0`,
+    `foreach($f in @(${list})){$b=[IO.File]::ReadAllBytes($f[1])`,
+    `if([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($b)).Replace('-','') -ne $f[2]){exit 3}`,
+    `$d=[IO.Path]::Combine($base,$f[2].Substring(0,12),$f[0])`,
+    `[void][IO.Directory]::CreateDirectory($d)`,
+    `$t=[IO.Path]::Combine($d,'scrawlcam.dll')`,
+    // the folder carries the hash, so a file that is in use there is the same file
+    `try{[IO.File]::WriteAllBytes($t,$b)}catch{if(-not [IO.File]::Exists($t)){throw}}`,
+    `$p=[Diagnostics.Process]::Start([IO.Path]::Combine([Environment]::GetFolderPath('Windows'),$f[3],'regsvr32.exe'),'${remove ? '/u ' : ''}/s '+$q+$t+$q)`,
+    `$p.WaitForExit()`,
+    `if($p.ExitCode -ne 0){$bad=4}}`,
+    // a file an app still has open stays behind, unregistered
+    remove ? `try{[IO.Directory]::Delete($base,$true)}catch{}` : '',
+    `exit $bad}catch{exit 5}`,
+  ].filter(Boolean).join(';');
 }
 
-/** One UAC prompt registers both the 64-bit and the 32-bit filter. */
-async function elevate(lines) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scrawl-'));
-  const script = path.join(dir, 'vcam.cmd');
-  fs.writeFileSync(script, ['@echo off', ...lines, 'exit /b %errorlevel%', ''].join('\r\n'));
-  const ps = `try { $p = Start-Process -FilePath '${script.replace(/'/g, "''")}' -Verb RunAs -Wait -WindowStyle Hidden -PassThru; exit $p.ExitCode } catch { exit 1223 }`;
-  const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps]);
-  fs.rmSync(dir, { recursive: true, force: true });
-  return r.code;
+async function elevate(script) {
+  const args = `-NoProfile -NonInteractive -WindowStyle Hidden -Command "${script}"`;
+  const ps = `try { $p = Start-Process -FilePath ${quote(POWERSHELL)} -ArgumentList ${quote(args)} -Verb RunAs -Wait -WindowStyle Hidden -PassThru; exit $p.ExitCode } catch { exit 1223 }`;
+  return (await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', ps])).code;
 }
 
-async function vcamInstall() {
-  if (!IS_WIN) return { ok: false, error: 'windows only' };
-  let dir;
-  try {
-    dir = copyVcam();
-  } catch (err) {
-    return { ok: false, error: `copy failed: ${err.message}` };
-  }
-  const sys = process.env.SystemRoot || 'C:\\Windows';
-  const code = await elevate([
-    `"${sys}\\System32\\regsvr32.exe" /s "${path.join(dir, 'x64', 'scrawlcam.dll')}"`,
-    'if errorlevel 1 exit /b %errorlevel%',
-    `"${sys}\\SysWOW64\\regsvr32.exe" /s "${path.join(dir, 'x86', 'scrawlcam.dll')}"`,
-  ]);
+let vcamBusy = null;
+/** One admin prompt at a time, however often the button is pressed. */
+function vcamChange(remove) {
+  vcamBusy ??= vcamChangeNow(remove).finally(() => (vcamBusy = null));
+  return vcamBusy;
+}
+
+async function vcamChangeNow(remove) {
+  if (!IS_WIN) return { ok: false, error: 'windows only', status: await vcamStatus() };
+  const files = Object.keys(ARCHS).map((arch) => ({ arch, src: bundledDll(arch), sha: sha256(bundledDll(arch)) }));
+  if (files.some((f) => !f.sha)) return { ok: false, error: 'the camera files are missing', status: await vcamStatus() };
+  const code = await elevate(vcamScript(remove, files));
   const status = await vcamStatus();
   if (code === 1223) return { ok: false, cancelled: true, status };
-  return { ok: status.installed && !status.outdated, code, status };
-}
-
-async function vcamUninstall() {
-  if (!IS_WIN) return { ok: false };
-  const [p64, p32] = await Promise.all([registeredPath(false), registeredPath(true)]);
-  const sys = process.env.SystemRoot || 'C:\\Windows';
-  const lines = [];
-  if (p64) lines.push(`"${sys}\\System32\\regsvr32.exe" /u /s "${p64}"`);
-  if (p32) lines.push(`"${sys}\\SysWOW64\\regsvr32.exe" /u /s "${p32}"`);
-  if (!lines.length) return { ok: true, status: await vcamStatus() };
-  const code = await elevate(lines);
-  return { ok: code === 0, cancelled: code === 1223, status: await vcamStatus() };
+  if (code === 0 && process.env.LOCALAPPDATA) {
+    // versions up to 0.2.1 kept the camera here
+    fs.rm(path.join(process.env.LOCALAPPDATA, 'scrawl', 'vcam'), { recursive: true, force: true }, () => {});
+  }
+  return { ok: code === 0 && (remove ? !status.installed && !status.partial : status.installed && !status.outdated), code, status };
 }
 
 // ---- ipc ----
@@ -383,16 +444,18 @@ ipcMain.on('state:drawing', (_e, on) => {
   updateTray();
 });
 ipcMain.handle('vcam:status', () => vcamStatus());
-ipcMain.handle('vcam:install', () => vcamInstall());
-ipcMain.handle('vcam:uninstall', () => vcamUninstall());
+ipcMain.handle('vcam:install', () => vcamChange(false));
+ipcMain.handle('vcam:uninstall', () => vcamChange(true));
 ipcMain.handle('app:info', () => ({
   version: app.getVersion(),
   platform: process.platform,
   selftest: !!SELFTEST,
   selftestInstall: !!SELFTEST && process.env.SCRAWL_SELFTEST_INSTALL === '1',
+  selftestRemove: !!SELFTEST && process.env.SCRAWL_SELFTEST_REMOVE === '1',
   selftestReopenMs: SELFTEST ? parseInt(process.env.SCRAWL_SELFTEST_REOPEN_MS || '0', 10) : 0,
   selftestHoldMs: SELFTEST ? parseInt(process.env.SCRAWL_SELFTEST_HOLD_MS || '0', 10) : 0,
 }));
+let lastSnapshot = '';
 ipcMain.handle('snapshot:save', async (_e, bytes) => {
   const dir = path.join(app.getPath('pictures'), 'scrawl');
   fs.mkdirSync(dir, { recursive: true });
@@ -401,9 +464,12 @@ ipcMain.handle('snapshot:save', async (_e, bytes) => {
   const name = `scrawl-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.png`;
   const file = path.join(SELFTEST ? path.dirname(SELFTEST) : dir, name);
   fs.writeFileSync(file, Buffer.from(bytes));
+  lastSnapshot = file;
   return file;
 });
-ipcMain.on('shell:show', (_e, p) => shell.showItemInFolder(p));
+ipcMain.on('shell:show', (_e, p) => {
+  if (p === lastSnapshot) shell.showItemInFolder(p);
+});
 ipcMain.handle('media:importPaths', async (_e, paths) => Promise.all(paths.map((p) => importFile(p).catch((err) => ({ error: err.message, name: path.basename(p) })))));
 ipcMain.handle('media:importBytes', (_e, name, bytes) => importBytes(name, bytes).catch((err) => ({ error: err.message, name })));
 ipcMain.handle('media:pick', async (_e, kind) => {
@@ -450,11 +516,13 @@ function devScreenshots(dir) {
 app.on('second-instance', showWindow);
 
 app.whenReady().then(async () => {
+  if (!FIRST) return;
   protocol.handle('app', serveApp);
   // cameras are 'media'; since electron 45 a screen or window layer asks for 'display-capture'
   const allowed = new Set(['media', 'display-capture']);
-  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(allowed.has(perm)));
-  session.defaultSession.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
+  // pictures only: nothing in scrawl listens to a microphone
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, d) => cb(allowed.has(perm) && !d?.mediaTypes?.includes('audio')));
+  session.defaultSession.setPermissionCheckHandler((_wc, perm, _origin, d) => allowed.has(perm) && d?.mediaType !== 'audio');
   // scrawl has no business on the network
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (_d, cb) => cb({ cancel: true }));
   if (process.platform === 'darwin' && !SELFTEST) {
@@ -471,7 +539,7 @@ app.whenReady().then(async () => {
   loadSettings();
   createWindow();
   if (IS_WIN && !SELFTEST) createTray();
-  if (process.env.SCRAWL_SHOT) devScreenshots(process.env.SCRAWL_SHOT);
+  if (process.env.SCRAWL_SHOT && !app.isPackaged) devScreenshots(process.env.SCRAWL_SHOT);
   if (SELFTEST) {
     const limit = parseInt(process.env.SCRAWL_SELFTEST_TIMEOUT || '90', 10) * 1000;
     setTimeout(() => {
@@ -485,7 +553,10 @@ app.on('activate', showWindow);
 app.on('before-quit', () => {
   quitting = true;
 });
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => {
+  writeSettings(); // a change made right before quitting
+  globalShortcut.unregisterAll();
+});
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin' || SELFTEST) app.quit();
 });
