@@ -451,8 +451,10 @@ app.on('second-instance', showWindow);
 
 app.whenReady().then(async () => {
   protocol.handle('app', serveApp);
-  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
-  session.defaultSession.setPermissionCheckHandler((_wc, perm) => perm === 'media');
+  // cameras are 'media'; since electron 45 a screen or window layer asks for 'display-capture'
+  const allowed = new Set(['media', 'display-capture']);
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(allowed.has(perm)));
+  session.defaultSession.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
   // scrawl has no business on the network
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (_d, cb) => cb({ cancel: true }));
   if (process.platform === 'darwin' && !SELFTEST) {
