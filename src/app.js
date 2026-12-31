@@ -1661,6 +1661,22 @@ function selftest() {
     const liveOk = sc.layers.every((l) => (l.type !== 'screen' && l.type !== 'webcam') || media.live.get(l.id)?.frame || state.liveErrors.has(l.id));
     return (!needSeg || segmenter.ready || segmenter.error) && mediaOk && liveOk;
   };
+  // what a frame costs, step by step
+  const cost = {};
+  const time = (owner, method) => {
+    const real = owner[method];
+    const ms = (cost[method] = []);
+    owner[method] = function (...args) {
+      const t0 = performance.now();
+      const out = real.apply(this, args);
+      ms.push(performance.now() - t0);
+      return out;
+    };
+  };
+  time(tracker, 'detect');
+  time(comp, 'render');
+  time(comp, 'composeOutput');
+  const median = (l) => Math.round((l.slice().sort((a, b) => a - b)[l.length >> 1] || 0) * 10) / 10;
   selftestHook = (view, t) => {
     report.frames++;
     report.poses[view.pose] = (report.poses[view.pose] || 0) + (view.hands ? 1 : 0);
@@ -1709,6 +1725,7 @@ function selftest() {
     report.trackerReady = state.trackerReady;
     report.camera = { ...camera.info, running: camera.running, error: state.cameraError ? String(state.cameraError) : null };
     report.fps = Math.round(state.fps);
+    report.cost = Object.fromEntries(Object.entries(cost).map(([k, l]) => [k, median(l)]));
     report.vcam = { ...state.vcam, opening: undefined };
     report.segmenter = { ready: segmenter.ready, error: segmenter.error ? String(segmenter.error) : null };
     api.report(report);
