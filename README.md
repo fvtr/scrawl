@@ -11,7 +11,7 @@ draw in the air with your finger, on your own webcam. discord, zoom, obs and bro
 | ✊ anything else | lifts the pen |
 | 🖐 open hand | wipes |
 
-windows 10 and 11, 64-bit. your hand is found on your own pc, and scrawl blocks its own way to the internet.
+windows 10 and 11, 64-bit. your hand is found on your own pc, and scrawl blocks its own way to the internet. google's hand finder tries to send usage numbers home once a minute; that is blocked too.
 
 the hand up there is a 3d model in front of a fake webcam. the rest is the real app: it finds the hand in the picture, draws and wipes.
 
@@ -32,7 +32,7 @@ every gesture, layer, key and setting is in the [manual](docs/manual.md).
 
 closing the window leaves scrawl in the tray, so the camera keeps running. to get rid of everything, press **remove** in the output tab first, then uninstall it like any other program.
 
-**if your writing is backwards for others,** switch off "flip for discord" in the output tab. discord mirrors your camera, and scrawl flips the picture beforehand to cancel that out.
+**your writing looks backwards in discord?** only to you: discord and zoom mirror your own view of yourself, and everybody else sees it the right way round. if it really is backwards for the others, there is "flip sideways" in the output tab.
 
 ## build it
 

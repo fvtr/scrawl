@@ -2,11 +2,19 @@
 
 ## 0.2.2
 
+- **flip for discord is off by default now, and called "flip sideways".** discord mirrors only your own view of yourself, so with the flip on everybody else saw your writing backwards. if you had 0.2.1, look at the switch in the output tab: your old setting stays
+- **the camera is installed safely.** its files go to program files, checked and written by the part that has admin rights. before, they lay in a folder any program could change. press **update driver** in the output tab once
+- installing the camera works from folders and user names with spaces, quotes and letters like é
+- no camera, a refused one or an unplugged one: pictures, text and scenes keep going, scrawl says what is wrong and carries on when the camera is back
+- a damaged settings file no longer stops the app. it is kept as settings.broken.json
+- a hand that opens for a moment on its way to another sign wipes nothing
+- undo and clear in the middle of a line do what you expect
+- empty and broken files say so, huge pictures no longer eat the memory, videos you can't see are paused
 - svg pictures open. before, every svg said "couldn't open"
 - the spell checker is off: on windows it would have downloaded dictionaries. web requests are blocked altogether now
 - a file dropped next to the preview can't replace the window any more
+- the release comes with SHA256SUMS.txt
 - electron 45
-
 
 ## 0.2.1
 

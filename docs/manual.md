@@ -56,10 +56,10 @@ Inside the scrawl window, ctrl+z / ctrl+shift+z also undo and redo.
 - **draw:** brush (pen, neon, marker, dots, rainbow), size, opacity, smoothing, speed thinning, dark outline, fade out (ink disappears after a few seconds), eraser size, whether ink follows the camera layer or spans the whole frame
 - **gestures:** toggle sign + hold time, pen trigger, pinch to grab, lift trim, clear sign, drawing hand, one or two hands, detection confidence, gpu / cpu tracking
 - **camera:** which webcam, capture size and fps, mirror, looks, brightness, contrast, saturation, zoom, pan
-- **output:** virtual camera on/off, flip for discord, output size and fps, whether viewers see your cursor and the "drawing" badge, hand skeleton in the preview
+- **output:** virtual camera on/off, flip sideways, output size and fps, whether viewers see your cursor and the "drawing" badge, hand skeleton in the preview
 - **app:** global hotkeys, scene hotkeys and crossfade, keep running in the tray, gesture guide
 
-**Mirror camera is on by default** so writing in the air reads correctly; text and pictures are never flipped in the preview. **Flip for discord is on by default too**: Discord mirrors your camera, so scrawl flips the whole frame (camera, ink, text, pictures, everything) on its way to Scrawl Camera, and Discord's flip turns it back into what the preview shows. If the people watching you see writing backwards, turn it off in the output tab.
+**Mirror camera is on by default** so writing in the air reads correctly; text and pictures are never flipped in the preview. What the preview shows is what other people get. Discord and Zoom mirror only your own view of yourself, so there your writing looks backwards to you and right to everybody else. **Flip sideways** in the output tab turns the whole frame around on its way to Scrawl Camera (camera, ink, text, pictures, everything). It is off by default; up to 0.2.1 it was called "flip for discord" and was on, and a setting you already have stays as it is.
 
 ## troubleshooting
 
@@ -67,6 +67,7 @@ Inside the scrawl window, ctrl+z / ctrl+shift+z also undo and redo.
 - **"camera is off" card in Discord:** scrawl isn't running or "send to virtual camera" is off.
 - **Discord shows a black bar on the sides:** you changed the output size while Discord had the camera open. Switch the camera off and on in Discord.
 - **"camera is busy" in scrawl:** another app has your webcam. Close it, or pick a different webcam in the camera tab. Don't pick Scrawl Camera as scrawl's own input.
+- **Your hand isn't found, or the signs aren't recognised:** come closer. An open hand should be about a third of the picture high; further away, the fingers read as folded. Show your open hand first, then make the sign. Light from the front helps.
 - **Random things get drawn:** raise detection confidence, or set the drawing hand.
 - **Lines are shaky / laggy:** raise / lower smoothing.
 - **Background removal looks rough:** raise edge softness on the camera layer, and light yourself from the front. It runs on the gpu; if it can't, it falls back to the cpu automatically.
