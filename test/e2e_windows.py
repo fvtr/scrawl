@@ -5,9 +5,9 @@ pointing finger sweeping across), with the self test running the real "install c
 Once the app reports a stroke, captures from the "Scrawl Camera" DirectShow
 device with ffmpeg and checks the magenta ink is in the stream.
 
-usage: python test/e2e_windows.py <scrawl.exe> <ffmpeg.exe> <clip.y4m> [--no-install] [--reopen-ms N] [--flip]
+usage: python test/e2e_windows.py <scrawl.exe> <ffmpeg.exe> <clip.y4m> [--no-install] [--reopen-ms N] [--flip] [--remove]
 """
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, threading, time, winreg
 
 EXE, FFMPEG, CLIP = sys.argv[1], sys.argv[2], os.path.abspath(sys.argv[3])
 INSTALL = "--no-install" not in sys.argv
@@ -15,13 +15,15 @@ REOPEN_MS = sys.argv[sys.argv.index("--reopen-ms") + 1] if "--reopen-ms" in sys.
 # --layers <settings.json> <media dir>: run with a layered scene and check each layer in the stream
 LAYERS = sys.argv[sys.argv.index("--layers") + 1] if "--layers" in sys.argv else ""
 MEDIA = os.path.abspath(sys.argv[sys.argv.index("--layers") + 2]) if LAYERS else ""
-# --flip: "flip for discord" on, so the layers must turn up mirrored in the stream
+# --flip: "flip sideways" on, so the layers must turn up mirrored in the stream
 FLIP = "--flip" in sys.argv
+# --remove: take the camera off the PC again at the end, through the app
+REMOVE = "--remove" in sys.argv
 CAMLOG = os.path.abspath("test/out/scrawlcam.log")
 if os.path.exists(CAMLOG):
     os.remove(CAMLOG)
 os.environ["SCRAWLCAM_LOG"] = CAMLOG
-print(f"== e2e install={INSTALL} reopen_ms={REOPEN_MS or '-'} layers={bool(LAYERS)} flip={FLIP}", flush=True)
+print(f"== e2e install={INSTALL} reopen_ms={REOPEN_MS or '-'} layers={bool(LAYERS)} flip={FLIP} remove={REMOVE}\n   {EXE}", flush=True)
 OUT = os.path.abspath("test/out")
 os.makedirs(OUT, exist_ok=True)
 REPORT = os.path.join(OUT, "report.json")
@@ -45,11 +47,47 @@ def read_report():
         return None
 
 
+CLSID = r"SOFTWARE\Classes\CLSID\%s\InprocServer32"
+CAM_CLSID = "{F89CBED7-AE4F-4E1D-BAB8-7E6403B4F0B6}"
+CAM_HOME = os.path.join(os.environ["ProgramFiles"], "Scrawl Camera")
+
+
+def registered(view):
+    """Where the camera's DLL is registered for the whole PC, or None."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, CLSID % CAM_CLSID, 0, winreg.KEY_READ | view) as k:
+            return winreg.QueryValueEx(k, "")[0]
+    except FileNotFoundError:
+        return None
+
+
+VIEWS = {"x64": winreg.KEY_WOW64_64KEY, "x86": winreg.KEY_WOW64_32KEY}
+
+# scrawl says it never goes online: ask windows for its connections the whole time
+online, looks = set(), 0
+
+
+def watch_network():
+    global looks
+    ask = ("$ids=@(Get-Process scrawl -ErrorAction SilentlyContinue).Id;"
+           "Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and "
+           "$_.RemoteAddress -notin '127.0.0.1','::1','0.0.0.0','::' } | ForEach-Object { $_.RemoteAddress + ':' + $_.RemotePort };"
+           "'pids ' + $ids.Count")
+    while app.poll() is None:
+        got = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, text=True).stdout.split("\n")
+        got = [g.strip() for g in got if g.strip()]
+        if any(g.startswith("pids ") and g != "pids 0" for g in got):
+            looks += 1
+        online.update(g for g in got if not g.startswith("pids "))
+        time.sleep(2)
+
+
 env = dict(os.environ)
 env.update({
     "SCRAWL_SELFTEST": REPORT,
     "SCRAWL_FAKE_CAMERA": CLIP,
     "SCRAWL_SELFTEST_INSTALL": "1" if INSTALL else "0",
+    "SCRAWL_SELFTEST_REMOVE": "1" if REMOVE else "0",
     "SCRAWL_SELFTEST_REOPEN_MS": REOPEN_MS,
     "SCRAWL_SELFTEST_HOLD_MS": "20000",
     "SCRAWL_SELFTEST_TIMEOUT": "240",
@@ -66,6 +104,8 @@ if LAYERS:
 env["SCRAWL_SELFTEST_SETTINGS"] = json.dumps(settings)
 log = open(os.path.join(OUT, "app.log"), "w", encoding="utf-8")
 app = subprocess.Popen([EXE], env=env, stdout=log, stderr=subprocess.STDOUT)
+watcher = threading.Thread(target=watch_network, daemon=True)
+watcher.start()
 
 # wait for the app to draw a stroke
 deadline = time.time() + 200
@@ -150,6 +190,15 @@ if r:
     inst = r.get("install") or {}
     if INSTALL:
         check("in-app camera install worked", inst.get("ok"), inst)
+        if not REMOVE:
+            for arch, view in VIEWS.items():
+                at = registered(view) or ""
+                check(f"{arch} camera is registered from Program Files", at.lower().startswith(CAM_HOME.lower() + "\\") and os.path.exists(at), at)
+    if REMOVE:
+        check("in-app camera removal worked", (r.get("remove") or {}).get("ok"), r.get("remove"))
+        for arch, view in VIEWS.items():
+            check(f"{arch} camera is no longer registered", registered(view) is None, registered(view) or "")
+        check("the camera's folder is gone", not os.path.exists(CAM_HOME))
     vc = r.get("vcam") or {}
     check("frames were sent", (vc.get("sent") or 0) > 30, vc.get("sent"))
     if LAYERS:
@@ -159,6 +208,9 @@ if r:
         check("live sources running", lives and all(l["live"]["frame"] for l in lives), lives)
     check("app saw the consumer connect", vc.get("connected") or (r.get("vcamConnectedEver")), vc.get("connected"))
     check("toggled on by gesture", any(t.get("on") for t in r.get("toggles", [])), r.get("toggles"))
+
+watcher.join(15)
+check("no connection to the internet", looks > 0 and not online, f"{looks} looks, {sorted(online)}")
 
 print("\n--- scrawlcam log (deduped) ---")
 if os.path.exists(CAMLOG):

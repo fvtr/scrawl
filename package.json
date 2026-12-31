@@ -46,6 +46,14 @@
       "package.json",
       "!src/vendor/mediapipe/wasm/vision_wasm_nosimd_internal.*"
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
     "asarUnpack": [
       "node_modules/koffi/**",
       "node_modules/@koromix/**"
