@@ -55,6 +55,8 @@ export class Editor {
 
   down(e) {
     if (e.button !== 0) return;
+    // out of the text box, so delete and the arrows mean the layer again
+    document.activeElement?.blur?.();
     const p = this.point(e);
     const out = this.comp.size;
     const sel = this.h.selected();

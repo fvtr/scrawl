@@ -7,6 +7,8 @@ const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'svg', 'i
 const VIDEO_EXT = ['mp4', 'webm', 'mov', 'm4v', 'mkv', 'ogv'];
 const MAX_ANIM_FRAMES = 400;
 const MAX_ANIM_EDGE = 720;
+const MAX_ANIM_PIXELS = 64e6; // all frames of one animation together: 256 MB
+const MAX_IMAGE_EDGE = 2560; // no output is wider than 1920
 const SVG_EDGE = 1024;
 
 export function mediaKind(name) {
@@ -58,6 +60,7 @@ export class MediaStore {
     const p = this.open(id).then(
       (res) => {
         this.items.set(id, res);
+        this.failed.delete(id);
         return res;
       },
       (err) => {
@@ -91,8 +94,15 @@ export class MediaStore {
     if (ext === 'svg') return openSvg(blob);
     const anim = await decodeAnimated(await blob.arrayBuffer(), MIME[ext]);
     if (anim) return anim;
-    const bitmap = await createImageBitmap(blob);
-    return { kind: 'image', source: bitmap, w: bitmap.width, h: bitmap.height };
+    let bitmap = await createImageBitmap(blob);
+    const { width: w, height: h } = bitmap;
+    const k = MAX_IMAGE_EDGE / Math.max(w, h);
+    if (k < 1) {
+      const big = bitmap;
+      bitmap = await createImageBitmap(big, { resizeWidth: Math.max(1, Math.round(w * k)), resizeHeight: Math.max(1, Math.round(h * k)), resizeQuality: 'high' });
+      big.close();
+    }
+    return { kind: 'image', source: bitmap, w, h };
   }
 
   /** Drawable + intrinsic size for a layer right now. */
@@ -114,6 +124,7 @@ export class MediaStore {
     }
     if (res.kind === 'video') {
       const v = res.el;
+      res.shownAt = now;
       v.loop = layer.loop !== false;
       if (v.muted !== (layer.muted !== false)) v.muted = layer.muted !== false;
       if (v.playbackRate !== (layer.rate || 1)) v.playbackRate = layer.rate || 1;
@@ -179,6 +190,15 @@ export class MediaStore {
     out.key = key;
     this.text.set(layer.id, out);
     return out;
+  }
+
+  /** Stops videos nobody sees: hidden, deleted or in another scene. Showing one again plays it on. */
+  rest(now) {
+    for (const res of this.items.values()) {
+      if (res.kind !== 'video') continue;
+      res.shownAt ??= now;
+      if (!res.el.paused && now - res.shownAt > 500) res.el.pause();
+    }
   }
 
   /** Frees resources no scene uses any more. */
@@ -249,10 +269,16 @@ async function openVideo(blob) {
   el.playsInline = true;
   el.preload = 'auto';
   el.src = URL.createObjectURL(blob);
-  await new Promise((resolve, reject) => {
-    el.addEventListener('loadeddata', resolve, { once: true });
-    el.addEventListener('error', () => reject(new Error(el.error?.message || 'video failed to load')), { once: true });
-  });
+  try {
+    await new Promise((resolve, reject) => {
+      el.addEventListener('loadeddata', resolve, { once: true });
+      el.addEventListener('error', () => reject(new Error(el.error?.message || 'video failed to load')), { once: true });
+    });
+    if (!el.videoWidth) throw new Error('there is no picture in it');
+  } catch (err) {
+    URL.revokeObjectURL(el.src);
+    throw err;
+  }
   el.play().catch(() => {});
   return { kind: 'video', el, w: el.videoWidth, h: el.videoHeight };
 }
@@ -281,8 +307,8 @@ async function decodeAnimated(buf, type) {
       const { image } = await dec.decode({ frameIndex: i });
       w = image.displayWidth;
       h = image.displayHeight;
-      const scale = Math.min(1, MAX_ANIM_EDGE / Math.max(w, h));
-      const bitmap = await createImageBitmap(image, scale < 1 ? { resizeWidth: Math.round(w * scale), resizeHeight: Math.round(h * scale), resizeQuality: 'medium' } : {});
+      const scale = Math.min(1, MAX_ANIM_EDGE / Math.max(w, h), Math.sqrt(MAX_ANIM_PIXELS / (count * w * h)));
+      const bitmap = await createImageBitmap(image, scale < 1 ? { resizeWidth: Math.max(1, Math.round(w * scale)), resizeHeight: Math.max(1, Math.round(h * scale)), resizeQuality: 'medium' } : {});
       const dur = Math.max(20, (image.duration || 100000) / 1000);
       image.close();
       frames.push({ bitmap, dur });

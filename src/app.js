@@ -47,6 +47,9 @@ const state = {
   selectedId: null,
   removedMedia: new Set(),
   liveErrors: new Map(),
+  liveStarting: new Set(),
+  lastFrame: 0,
+  lastTry: 0,
   panelDirty: false,
 };
 
@@ -88,22 +91,34 @@ async function boot() {
   });
   refreshShortcuts();
   if (!s.onboarded && !info.selftest) showOnboarding();
-  window.addEventListener('beforeunload', pruneRemovedMedia);
+  window.addEventListener('beforeunload', () => {
+    if (saveTimer) api.saveSettings(s); // a change made right before closing
+    pruneRemovedMedia();
+  });
 
-  camera.onFrame = onFrame;
+  camera.onFrame = (src, t) => {
+    state.lastFrame = t;
+    onFrame(src, t);
+  };
+  camera.onLost = cameraLost;
+  navigator.mediaDevices.addEventListener('devicechange', devicesChanged);
   setEmpty('starting camera', '');
   syncLive();
   await Promise.all([startTracker(), startCamera()]);
   refreshVcam();
   setInterval(pollVcam, 1000);
   setInterval(maintain, 1000);
+  setInterval(drawWithoutCamera, 100);
   if (info.selftest) selftest();
 }
 
 let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => api.saveSettings(s), 250);
+  saveTimer = setTimeout(() => {
+    saveTimer = 0;
+    api.saveSettings(s);
+  }, 250);
 }
 
 function set(key, value) {
@@ -162,10 +177,60 @@ function apply(key) {
 // camera + tracker
 // ======================================================================
 
-async function startCamera() {
-  state.cameraError = null;
+let startingCamera = null;
+let startAgain = false;
+/** One start at a time: two at once would leave the first camera running for good. */
+function startCamera() {
+  if (startingCamera) {
+    startAgain = true;
+    return startingCamera;
+  }
+  startingCamera = (async () => {
+    do {
+      startAgain = false;
+      await startCameraNow();
+    } while (startAgain);
+  })().finally(() => (startingCamera = null));
+  return startingCamera;
+}
+
+function cameraLost() {
+  console.warn('[camera] lost');
+  camera.stop();
+  state.cameraError = new DOMException('the camera went away', 'LostError');
+  state.lastTry = performance.now();
+  updateEmpty();
+}
+
+async function devicesChanged() {
+  const before = state.cameras.map((c) => c.id).join();
+  state.cameras = await listCameras();
+  if (state.cameras.map((c) => c.id).join() === before) return;
+  // the one you picked is back, or there is finally one at all
+  const back = camera.info.deviceId !== s.deviceId && state.cameras.some((c) => c.id === s.deviceId);
+  if (state.cameraError || back) startCamera();
+  for (const [id] of state.liveErrors) if (findLayer(id)?.type === 'webcam') state.liveErrors.delete(id);
+  if ((state.tab === 'camera' || state.tab === 'scene') && !panelFocused()) renderPanel();
+}
+
+/** Once a second: notices a camera that fell silent (sleep does that) and fetches one that went away. */
+function watchCamera(now) {
+  if (startingCamera) return;
+  if (camera.running && now - state.lastFrame > 5000 && now - state.lastTry > 5000) {
+    state.lastTry = now;
+    cameraLost();
+  } else if (state.cameraError && state.cameraError.name !== 'NotAllowedError' && now - state.lastTry > 4000) {
+    state.lastTry = now;
+    startCamera();
+  }
+}
+
+async function startCameraNow() {
+  const again = !!state.cameraError;
   try {
     const got = await camera.start({ deviceId: s.deviceId, resolution: s.resolution, fps: s.fps });
+    state.cameraError = null;
+    state.lastFrame = state.lastTry = performance.now();
     state.cameras = await listCameras();
     if (!s.deviceId && got.deviceId) {
       s = { ...s, deviceId: got.deviceId };
@@ -174,11 +239,13 @@ async function startCamera() {
     if (state.tab === 'camera' || state.tab === 'scene') renderPanel();
     updateEmpty();
   } catch (err) {
-    console.error('[camera]', err);
+    if (!again) console.error('[camera]', err);
     state.cameras = await listCameras();
-    state.cameraError = err;
+    // keep saying "went away" while it stays away
+    if (!(state.cameraError?.name === 'LostError' && err.name === 'NotFoundError')) state.cameraError = err;
+    state.lastTry = performance.now();
     updateEmpty();
-    if (state.tab === 'camera') renderPanel();
+    if (state.tab === 'camera' && !again) renderPanel();
   }
 }
 
@@ -219,10 +286,12 @@ function updateEmpty() {
   $('emptyRetry').hidden = true;
   if (state.cameraError) {
     const name = state.cameraError.name;
-    if (!state.cameras.length || name === 'NotFoundError' || name === 'OverconstrainedError') {
-      setEmpty('no camera found', 'plug in a webcam, then try again.');
+    if (name === 'LostError') {
+      setEmpty('the camera went away', 'unplugged, or taken by another app. scrawl picks it up again when it is back.');
+    } else if (!state.cameras.length || name === 'NotFoundError' || name === 'OverconstrainedError') {
+      setEmpty('no camera found', 'plug in a webcam. scrawl starts by itself when it finds one.');
     } else if (name === 'NotAllowedError') {
-      setEmpty('camera access is blocked', isMac ? 'allow scrawl under system settings, privacy, camera.' : 'allow camera access for desktop apps in windows privacy settings.');
+      setEmpty('camera access is blocked', isMac ? 'allow scrawl under system settings, privacy, camera.' : 'in windows settings, under privacy & security, camera, turn on "let desktop apps access your camera". then try again.');
     } else {
       setEmpty('camera is busy', 'another app may be using it. close it, or pick a different camera in the camera tab.');
     }
@@ -257,16 +326,27 @@ function setEmpty(title, sub) {
 function onFrame(src, t) {
   const { w: vw, h: vh } = sourceSize(src);
   if (!vw || !vh) return;
+  pipeline(src, vw, vh, t);
+}
+
+/** Pictures, text and screens go on when there is no webcam, or none any more. */
+function drawWithoutCamera() {
+  const t = performance.now();
+  if (camera.running && t - state.lastFrame < 1500) return;
+  pipeline(null, comp.w, comp.h, t);
+}
+
+function pipeline(src, vw, vh, t) {
   const scene = currentScene();
   comp.updateCamera(scene, vw, vh, s);
 
-  const detected = state.trackerReady ? tracker.detect(src, t) : [];
-  if (needsSegmentation(scene)) {
+  const detected = src && state.trackerReady ? tracker.detect(src, t) : [];
+  if (src && needsSegmentation(scene)) {
     segmenter.ensure(s.delegate);
     if (segmenter.ready) segmenter.run(src, vw, vh, t);
   }
   const view = engine.update(detected, t, comp.map);
-  comp.render({ source: src, w: vw, h: vh }, s, scene, ink, view, t, media, segmenter, engine.drawing);
+  comp.render(src && { source: src, w: vw, h: vh }, s, scene, ink, view, t, media, segmenter, engine.drawing);
 
   if (document.visibilityState === 'visible') {
     comp.drawOverlay(s, view, detected, { selected: selectedLayer(), guides: editor?.guides, missing: missingLayers(scene, t), px: editor?.px || 1 });
@@ -355,6 +435,9 @@ function layoutFrame() {
 
 /** Once a second: live sources for the current scene, panel refresh after drags. */
 function maintain() {
+  const now = performance.now();
+  watchCamera(now);
+  media.rest(now);
   syncLive();
   if (state.panelDirty && !editor?.drag && state.tab === 'scene' && !panelFocused()) {
     state.panelDirty = false;
@@ -432,18 +515,31 @@ function syncLive() {
 }
 
 async function startLive(layer) {
+  if (state.liveStarting.has(layer.id)) return; // a slow camera takes longer than the next look
+  state.liveStarting.add(layer.id);
   state.liveErrors.delete(layer.id);
+  const picked = layer.sourceId || layer.deviceId;
   try {
     if (layer.type === 'screen' && layer.sourceId === 'auto') {
       const first = (await api.screens()).find((src) => src.screen);
       if (!first) throw new Error('no screens');
       Object.assign(layer, { sourceId: first.id, sourceName: first.name });
     }
-    await media.startLive(layer);
+    let source = layer;
+    if (layer.type === 'webcam' && !layer.deviceId) {
+      const first = (await listCameras())[0];
+      if (!first) throw new Error('no camera');
+      source = { ...layer, deviceId: first.id };
+    }
+    await media.startLive(source);
   } catch (err) {
     console.error('[live]', err);
     state.liveErrors.set(layer.id, layer.type === 'screen' ? 'capture failed. pick it again' : 'camera unavailable');
+  } finally {
+    state.liveStarting.delete(layer.id);
   }
+  // another one was picked while this one was starting
+  if (picked && picked !== 'auto' && picked !== (layer.sourceId || layer.deviceId)) startLive(layer);
 }
 
 function switchScene(id, fromHotkey) {
@@ -492,6 +588,7 @@ function deleteScene() {
   s = { ...s, scenes };
   switchScene(scenes[Math.max(0, i - 1)].id);
   toast(`deleted ${cur.name}`, 'undo', () => {
+    if (s.scenes.includes(cur)) return;
     const back = [...s.scenes];
     back.splice(i, 0, cur);
     s = { ...s, scenes: back };
@@ -531,6 +628,15 @@ async function addLayer(type) {
     });
     return;
   }
+  if (type === 'camera') {
+    // at the back, or it would cover everything
+    insertLayer(makeLayer('camera', { locked: true }, out), 0);
+    return;
+  }
+  if (type === 'ink') {
+    insertLayer(makeLayer('ink', {}, out));
+    return;
+  }
   if (type === 'shape') {
     insertLayer(makeLayer('shape', { w: 0.3, h: 0.2, color: '#dcec5c' }, out));
     return;
@@ -553,13 +659,14 @@ async function addMedia(files, at) {
   let added = null;
   for (const f of files) {
     if (f.error) {
-      toast(`${f.name}: ${f.error}`);
+      toast(`${f.name.slice(0, 40)}: ${f.error}`);
       continue;
     }
     const kind = mediaKind(f.id);
     const res = await media.load(f.id);
     if (!res) {
-      toast(`couldn't open ${f.name}`);
+      toast(`couldn't open ${f.name.slice(0, 40)}. ${kind === 'video' ? 'windows can\'t play this kind of video, or it is damaged' : 'the file may be damaged'}`);
+      state.removedMedia.add(f.id); // the copy goes when scrawl closes
       continue;
     }
     const aspect = res.kind === 'video' ? res.el.videoWidth / res.el.videoHeight : res.w / res.h;
@@ -596,9 +703,10 @@ function bindPaste() {
 }
 
 function removeLayer(layer) {
-  const layers = currentScene().layers;
+  const { layers } = currentScene();
   const i = layers.indexOf(layer);
   if (i < 0) return;
+  if (editor?.drag?.layer === layer) editor.drag = null;
   layers.splice(i, 1);
   if (layer.media) state.removedMedia.add(layer.media);
   media.stopLive(layer.id);
@@ -606,8 +714,9 @@ function removeLayer(layer) {
   scenesChanged();
   renderPanel();
   toast(`deleted ${layer.name}`, 'undo', () => {
-    currentScene().layers.splice(Math.min(i, currentScene().layers.length), 0, layer);
-    state.selectedId = layer.id;
+    if (layers.includes(layer)) return;
+    layers.splice(Math.min(i, layers.length), 0, layer); // back where it was, whatever scene is on now
+    if (currentScene().layers === layers) state.selectedId = layer.id;
     scenesChanged();
     syncLive();
     renderPanel();
@@ -678,9 +787,15 @@ function fitLayer(layer) {
 async function virtualBackground() {
   const files = await api.media.pick('image');
   const f = files.find((x) => !x.error);
-  if (!f) return;
+  if (!f) {
+    if (files[0]) toast(`${files[0].name.slice(0, 40)}: ${files[0].error}`);
+    return;
+  }
   const res = await media.load(f.id);
-  if (!res) return;
+  if (!res) {
+    toast(`couldn't open ${f.name.slice(0, 40)}`);
+    return;
+  }
   const scene = currentScene();
   const cam = scene.layers.find((l) => l.type === 'camera');
   const layer = makeLayer(mediaKind(f.id) === 'video' ? 'video' : 'image', { media: f.id, name: 'background', locked: true }, comp.size);
@@ -731,18 +846,19 @@ function grabEnd(key) {
 
 async function pickScreen() {
   const modal = $('picker');
+  if (!modal.hidden) return null;
   const grid = $('pickerGrid');
+  const before = document.activeElement;
   grid.replaceChildren(el('div', { class: 'row-note' }, 'looking for screens and windows...'));
   modal.hidden = false;
-  let sources = [];
-  try {
-    sources = await api.screens();
-  } catch (err) {
-    grid.replaceChildren(el('div', { class: 'row-note' }, `couldn't list screens: ${err.message}`));
-  }
+  $('pickerClose').focus();
   return new Promise((resolve) => {
+    let open = true;
     const done = (v) => {
+      open = false;
       modal.hidden = true;
+      modal.onkeydown = null;
+      before?.focus?.();
       $('pickerClose').onclick = null;
       modal.onclick = null;
       resolve(v);
@@ -751,13 +867,30 @@ async function pickScreen() {
     modal.onclick = (e) => {
       if (e.target === modal) done(null);
     };
-    if (!sources.length) return;
-    grid.replaceChildren(
-      ...sources.map((src) => {
-        const b = el('button', { class: 'source', type: 'button' }, src.thumb ? el('img', { src: src.thumb, alt: '' }) : el('span', { class: 'source-blank' }), el('span', { class: 'source-name' }, src.name));
-        b.addEventListener('click', () => done(src));
-        return b;
-      }),
+    modal.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') done(null);
+      if (e.key !== 'Tab') return;
+      // the focus stays in the dialog
+      const all = [...modal.querySelectorAll('button')];
+      const at = all.indexOf(document.activeElement);
+      e.preventDefault();
+      all[(at + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus();
+    };
+    const note = (text) => grid.replaceChildren(el('div', { class: 'row-note' }, text));
+    api.screens().then(
+      (sources) => {
+        if (!open) return;
+        if (!sources.length) return note('no screens or windows found.');
+        grid.replaceChildren(
+          ...sources.map((src) => {
+            const b = el('button', { class: 'source', type: 'button' }, src.thumb ? el('img', { src: src.thumb, alt: '' }) : el('span', { class: 'source-blank' }), el('span', { class: 'source-name' }, src.name));
+            b.addEventListener('click', () => done(src));
+            return b;
+          }),
+        );
+      },
+      (err) => open && note(`couldn't list screens: ${err.message}`),
     );
   });
 }
@@ -818,7 +951,13 @@ async function snapshot() {
   const out = comp.composeOutput();
   const blob = await new Promise((r) => out.toBlob(r, 'image/png'));
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  const file = await api.saveSnapshot(bytes);
+  let file;
+  try {
+    file = await api.saveSnapshot(bytes);
+  } catch (err) {
+    toast(`couldn't save the snapshot: ${err.message}`);
+    return null;
+  }
   toast('snapshot saved', 'show', () => api.showItem(file));
   return file;
 }
@@ -960,8 +1099,9 @@ function bindKeys() {
       return;
     }
     const a = document.activeElement;
-    const typing = a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable);
-    if (typing) return;
+    // a slider or a switch keeps its own keys, but ctrl+z after moving one still undoes
+    const own = a && ['range', 'checkbox', 'radio', 'color'].includes(a.type);
+    if (own ? !(e.ctrlKey || e.metaKey) : a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT')) return;
     if (editor && editor.key(e)) {
       e.preventDefault();
       return;
@@ -1071,8 +1211,26 @@ function renderPanel() {
   const panel = $('panel');
   const top = panel.scrollTop;
   const build = { scene: scenePanelNodes, draw: drawPanel, gestures: gesturesPanel, camera: cameraPanel, output: outputPanel, app: appPanel }[state.tab];
+  const focus = focusMark(panel);
   panel.replaceChildren(...build());
   panel.scrollTop = top;
+  focus?.();
+}
+
+/** The panel is built anew on every change. This puts the keyboard focus back where it was. */
+function focusMark(panel) {
+  const a = document.activeElement;
+  if (!a || a === panel || !panel.contains(a)) return null;
+  const all = () => [...panel.querySelectorAll('button, input, select, textarea, [tabindex]')];
+  const name = (n) => [n.tagName, n.type, n.value, n.dataset.id, n.getAttribute('aria-label') || n.textContent].join('|');
+  const list = all();
+  const at = list.indexOf(a);
+  const key = name(a);
+  return () => {
+    const now = all();
+    const same = now.filter((n) => name(n) === key);
+    (same.length === 1 ? same[0] : now[at]?.tagName === a.tagName ? now[at] : null)?.focus({ preventScroll: true });
+  };
 }
 
 function scenePanelNodes() {
@@ -1291,7 +1449,7 @@ function outputPanel() {
     group('virtual camera', [vcamCard()]),
     group('stream', [
       sSwitch('vcamEnabled', 'send to virtual camera'),
-      sSwitch('flipOutput', 'flip for discord', 'flips everything sideways on its way to the camera, so discord shows it the same as this preview'),
+      sSwitch('flipOutput', 'flip sideways', 'discord and zoom mirror only your own view of yourself. switch this on if other people see your writing backwards'),
       sSelect(
         'vcamResolution',
         'output size',
@@ -1425,16 +1583,27 @@ function appPanel() {
 }
 
 function keyRow(key, label, failed) {
-  const b = el('button', { class: 'key', type: 'button' }, s[key] ? prettyAccel(s[key]) : 'off');
+  const b = el('button', { class: 'key', type: 'button', 'aria-label': `${label}: ${s[key] ? prettyAccel(s[key]) : 'off'}` }, s[key] ? prettyAccel(s[key]) : 'off');
   b.addEventListener('click', () => {
     if (recordingKey) return;
     b.classList.add('recording');
     b.textContent = 'press keys...';
+    // or the old combo would fire instead of arriving here
+    api.setShortcuts({ enabled: false });
+    const stop = () => {
+      recordingKey = null;
+      b.removeEventListener('blur', cancel);
+      refreshShortcuts();
+    };
+    const cancel = () => {
+      stop();
+      renderPanel();
+    };
+    b.addEventListener('blur', cancel);
     recordingKey = (e) => {
       if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
-      recordingKey = null;
-      b.classList.remove('recording');
-      if (e.key === 'Escape') {
+      stop();
+      if (e.key === 'Escape' || e.key === 'Tab') {
         renderPanel();
         return;
       }
@@ -1448,7 +1617,7 @@ function keyRow(key, label, failed) {
       renderPanel();
     };
   });
-  return el('div', { class: 'row' }, labelBlock(label, failed ? 'taken by another app' : ''), b);
+  return el('div', { class: 'row' }, labelBlock(label, failed ? 'already taken, by another app or another row here' : ''), b);
 }
 
 // ======================================================================
@@ -1512,6 +1681,10 @@ function selftest() {
         setTimeout(async () => {
           // elevation can be slow on a cold machine; wait for it (max 90s)
           await Promise.race([installDone, new Promise((r) => setTimeout(r, 90000))]);
+          if (info.selftestRemove) {
+            const r = await api.vcam.uninstall();
+            report.remove = { ok: r.ok, code: r.code, error: r.error, status: r.status };
+          }
           report.final = true;
           report.ok = report.errors.length === 0 && (!info.selftestInstall || !!report.install?.ok);
           report.vcam = { ...state.vcam, opening: undefined, status: state.vcam.status };

@@ -24,7 +24,8 @@ export class Camera {
     this.video = null;
     this.timer = 0;
     this.running = false;
-    this.onFrame = null; // (source, tMs, close) => void
+    this.onFrame = null; // (source, tMs) => void
+    this.onLost = null; // () => void: unplugged, or taken away by the system
     this.info = { width: 0, height: 0, fps: 0, label: '' };
   }
 
@@ -36,11 +37,19 @@ export class Camera {
       height: { ideal: h },
       frameRate: { ideal: fps, max: fps },
     };
-    let cams = await listCameras();
+    const cams = await listCameras();
+    // without this the browser would hand out Scrawl Camera itself
+    if (!cams.length) throw new DOMException('no camera', 'NotFoundError');
     if (deviceId && cams.some((c) => c.id === deviceId)) video.deviceId = { exact: deviceId };
-    else if (cams.length) video.deviceId = { exact: cams[0].id };
+    else video.deviceId = { exact: cams[0].id };
     this.stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
     this.track = this.stream.getVideoTracks()[0];
+    const track = this.track;
+    track.addEventListener('ended', () => {
+      if (this.track !== track || !this.running) return;
+      this.stop();
+      this.onLost?.();
+    });
     const st = this.track.getSettings();
     this.info = { width: st.width, height: st.height, fps: st.frameRate, label: this.track.label, deviceId: st.deviceId };
     this.running = true;

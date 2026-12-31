@@ -47,7 +47,9 @@ function scenesGroup(ctx) {
 
 function addGroup(ctx) {
   const grid = el('div', { class: 'tiles' });
-  for (const [type, label] of ADD) {
+  // these two exist already, unless somebody deleted them
+  const gone = [['camera', 'camera'], ['ink', 'ink']].filter(([type]) => !ctx.scene.layers.some((l) => l.type === type));
+  for (const [type, label] of [...gone, ...ADD]) {
     const b = el('button', { class: 'tile', type: 'button' }, svg(ICONS[type]), el('span', {}, label));
     b.addEventListener('click', () => ctx.act.add(type));
     grid.append(b);
@@ -69,6 +71,13 @@ function layersGroup(ctx) {
       iconButton(layer.visible ? 'eye' : 'eyeOff', layer.visible ? 'hide' : 'show', () => act.update(layer, { visible: !layer.visible }, true), 'mini-btn'),
     );
     row.addEventListener('click', () => act.select(layer));
+    row.tabIndex = 0;
+    row.addEventListener('keydown', (e) => {
+      if (e.target === row && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        act.select(layer);
+      }
+    });
     row.addEventListener('dragstart', (e) => {
       e.dataTransfer.setData('text/x-layer', layer.id);
       e.dataTransfer.effectAllowed = 'move';
