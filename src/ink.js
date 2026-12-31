@@ -2,6 +2,7 @@
 // so strokes survive resolution changes; widths are in "px at 720p".
 
 const REF_H = 720;
+const RECENT = 40; // lines that undo can take back without drawing all the others again
 
 export const BRUSHES = {
   pen: { label: 'pen' },
@@ -24,6 +25,10 @@ export class Ink {
     this.cacheH = 0;
     this.dirty = true;
     this.version = 0;
+    this.base = null; // the oldest `baseN` lines, already drawn
+    this.baseN = 0;
+    this.baseLast = null;
+    this.scratch = null;
   }
 
   begin(key, style, kind = 'pen') {
@@ -72,6 +77,7 @@ export class Ink {
     this.ops.push({ type: 'stroke', stroke: s });
     this.redoOps.length = 0;
     if (s.kind === 'pen' && this.cache) this.drawStroke(this.cacheCtx(), s, this.cacheW, this.cacheH, 1);
+    if (this.base && this.baseFits()) this.growBase();
     this.version++;
     return s;
   }
@@ -196,10 +202,68 @@ export class Ink {
     if (!this.dirty && !fading) return this.cache;
     const ctx = this.cacheCtx();
     ctx.clearRect(0, 0, w, h);
-    for (const s of this.strokes) this.drawStroke(ctx, s, w, h, Ink.fadeAlpha(s, now, fadeMs));
+    let from = 0;
+    if (fadeMs > 0) this.base = null;
+    else if (this.strokes.length > RECENT) {
+      if (!this.base || !this.baseFits()) {
+        this.base = new OffscreenCanvas(w, h);
+        this.baseN = 0;
+      }
+      this.growBase();
+      from = this.baseN;
+      ctx.drawImage(this.base, 0, 0);
+    }
+    for (const s of this.strokes.slice(from)) this.drawStroke(ctx, s, w, h, Ink.fadeAlpha(s, now, fadeMs));
     for (const s of this.active.values()) if (s.kind === 'erase') this.drawStroke(ctx, s, w, h, 1);
     this.dirty = false;
     return this.cache;
+  }
+
+  /** Are the lines in `base` still the first ones, in this size? */
+  baseFits() {
+    return this.base.width === this.cacheW && this.base.height === this.cacheH && this.baseN > 0 && this.strokes[this.baseN - 1] === this.baseLast;
+  }
+
+  growBase() {
+    const ctx = this.base.getContext('2d');
+    while (this.strokes.length - this.baseN > RECENT) this.drawStroke(ctx, this.strokes[this.baseN++], this.cacheW, this.cacheH, 1);
+    this.baseLast = this.strokes[this.baseN - 1];
+  }
+
+  /**
+   * Paints a line somewhere else first and puts it down in one piece: pieces
+   * that overlap would show as beads when they are half transparent, and each
+   * would cost its own glow.
+   */
+  inOnePiece(ctx, w, h, s, reach, alpha, glow, paint) {
+    if (this.scratch?.width !== w || this.scratch.height !== h) this.scratch = new OffscreenCanvas(w, h);
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of s.points) {
+      x0 = Math.min(x0, p.x * w);
+      y0 = Math.min(y0, p.y * h);
+      x1 = Math.max(x1, p.x * w);
+      y1 = Math.max(y1, p.y * h);
+    }
+    x0 = Math.max(0, Math.floor(x0 - reach));
+    y0 = Math.max(0, Math.floor(y0 - reach));
+    const bw = Math.min(w, Math.ceil(x1 + reach)) - x0;
+    const bh = Math.min(h, Math.ceil(y1 + reach)) - y0;
+    if (bw <= 0 || bh <= 0) return;
+    const sc = this.scratch.getContext('2d');
+    sc.save();
+    sc.clearRect(x0, y0, bw, bh);
+    sc.lineCap = 'round';
+    sc.lineJoin = 'round';
+    paint(sc);
+    sc.restore();
+    ctx.globalAlpha = alpha;
+    if (glow) {
+      ctx.shadowColor = s.color;
+      ctx.shadowBlur = glow;
+      ctx.drawImage(this.scratch, x0, y0, bw, bh, x0, y0, bw, bh);
+    }
+    ctx.drawImage(this.scratch, x0, y0, bw, bh, x0, y0, bw, bh);
+    ctx.shadowBlur = 0;
   }
 
   /** Applies the newest eraser segment straight onto the cache. */
@@ -239,8 +303,12 @@ export class Ink {
     if (s.outline && s.brush !== 'neon') {
       ctx.globalAlpha = alpha * 0.55;
       ctx.strokeStyle = '#000';
-      if (variable) segments(ctx, pts, w, h, (p) => width * p.w + 5 * k, null);
-      else {
+      if (variable) {
+        this.inOnePiece(ctx, w, h, s, width + 5 * k, alpha * 0.55, 0, (c) => {
+          c.strokeStyle = '#000';
+          segments(c, pts, w, h, (p) => width * p.w + 5 * k, null);
+        });
+      } else {
         ctx.lineWidth = (s.brush === 'marker' ? width * 1.7 : width) + 5 * k;
         pathUniform(ctx, pts, w, h);
       }
@@ -248,20 +316,17 @@ export class Ink {
 
     switch (s.brush) {
       case 'neon': {
-        ctx.globalAlpha = alpha;
-        ctx.shadowColor = s.color;
-        ctx.shadowBlur = Math.max(6, width * 1.6);
-        ctx.strokeStyle = s.color;
-        ctx.lineWidth = width;
-        if (variable) segments(ctx, pts, w, h, (p) => width * p.w, null);
-        else pathUniform(ctx, pts, w, h);
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-        if (variable) segments(ctx, pts, w, h, (p) => width * p.w * 0.38, null);
-        else {
-          ctx.lineWidth = width * 0.38;
-          pathUniform(ctx, pts, w, h);
-        }
+        const line = (c, part) => {
+          if (variable) return segments(c, pts, w, h, (p) => width * p.w * part, null);
+          c.lineWidth = width * part;
+          pathUniform(c, pts, w, h);
+        };
+        this.inOnePiece(ctx, w, h, s, width * 1.3, alpha, Math.max(6, width * 1.6), (c) => {
+          c.strokeStyle = s.color;
+          line(c, 1);
+          c.strokeStyle = 'rgb(255 255 255 / 0.85)';
+          line(c, 0.38);
+        });
         break;
       }
       case 'marker': {
@@ -281,26 +346,27 @@ export class Ink {
         break;
       }
       case 'rainbow': {
-        ctx.globalAlpha = alpha;
-        let d = 0;
-        segments(
-          ctx,
-          pts,
-          w,
-          h,
-          (p) => (variable ? width * p.w : width),
-          (p, prev) => {
+        const paint = (c) => {
+          let d = 0;
+          segments(c, pts, w, h, (p) => (variable ? width * p.w : width), (p, prev) => {
             if (prev) d += Math.hypot((p.x - prev.x) * w, (p.y - prev.y) * h) / k;
             return `hsl(${(s.hue0 + d * 0.6) % 360} 95% 60%)`;
-          },
-        );
+          });
+        };
+        if (alpha < 1) this.inOnePiece(ctx, w, h, s, width * 1.3, alpha, 0, paint);
+        else paint(ctx);
         break;
       }
       default: {
-        ctx.globalAlpha = alpha;
-        ctx.strokeStyle = s.color;
-        if (variable) segments(ctx, pts, w, h, (p) => width * p.w, null);
+        const paint = (c) => {
+          c.strokeStyle = s.color;
+          segments(c, pts, w, h, (p) => width * p.w, null);
+        };
+        if (variable && alpha < 1) this.inOnePiece(ctx, w, h, s, width * 1.3, alpha, 0, paint);
+        else if (variable) paint(ctx);
         else {
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = s.color;
           ctx.lineWidth = width;
           pathUniform(ctx, pts, w, h);
         }

@@ -85,3 +85,39 @@ test('clear in the middle of a line takes it too, and undo brings both back', ()
   ink.undo();
   assert.equal(ink.count, 2);
 });
+
+test('the picture always shows exactly the lines there are, whatever is undone', () => {
+  // a canvas that only remembers which lines were drawn on it
+  globalThis.OffscreenCanvas = class {
+    constructor(width, height) {
+      const on = { lines: [], clearRect: () => (on.lines.length = 0), drawImage: (from) => on.lines.push(...from.getContext().lines) };
+      Object.assign(this, { width, height, getContext: () => on });
+    }
+  };
+  let drawn = 0;
+  class Probe extends Ink {
+    drawStroke(ctx, s) {
+      drawn++;
+      ctx.lines.push(s.id);
+    }
+  }
+  const ink = new Probe();
+  let seed = 7;
+  const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 4000; i++) {
+    const v = r();
+    if (v < 0.62) stroke(ink);
+    else if (v < 0.86) ink.undo();
+    else if (v < 0.99) ink.redo();
+    else if (v < 0.993) ink.clear();
+    const w = i % 900 === 899 ? 640 : 1280;
+    if (i % 3 === 0) assert.deepEqual(ink.render(w, 720, 0, 0).getContext().lines, ink.strokes.map((s) => s.id), `step ${i}`);
+  }
+  for (let i = 0; i < 500; i++) stroke(ink);
+  ink.render(1280, 720, 0, 0);
+  drawn = 0;
+  ink.undo();
+  ink.render(1280, 720, 0, 0);
+  assert.ok(drawn <= 41, `one undo drew ${drawn} lines`);
+  delete globalThis.OffscreenCanvas;
+});
