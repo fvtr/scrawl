@@ -13,6 +13,7 @@ const {
   systemPreferences,
   dialog,
   desktopCapturer,
+  screen,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -205,11 +206,13 @@ function writeSettings() {
 // ---- window ----
 function createWindow() {
   nativeTheme.themeSource = 'dark';
+  // a 1080p laptop at 150 % has about 1280 x 680 to give, and windows lets a window be larger than that
+  const room = screen.getPrimaryDisplay().workAreaSize;
   win = new BrowserWindow({
-    width: 1360,
-    height: 840,
-    minWidth: 980,
-    minHeight: 620,
+    width: Math.min(1360, room.width),
+    height: Math.min(840, room.height),
+    minWidth: Math.min(980, room.width),
+    minHeight: Math.min(620, room.height),
     show: false,
     backgroundColor: '#141413',
     title: 'scrawl',

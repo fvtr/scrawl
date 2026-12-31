@@ -30,7 +30,7 @@ The **scene** tab is the editor. Everything you see in the preview is a layer, f
 
 - Add things with the tiles, **drag files onto the preview**, or **paste** with ctrl+v.
 - In the preview: click to select, drag to move (it snaps to the centre and the edges), drag a corner to resize, drag the dot to rotate. Shift stretches freely / rotates in 15° steps. Arrow keys nudge, Delete removes (with undo), Ctrl+D duplicates, Ctrl+[ and Ctrl+] move a layer back or forward.
-- Every layer has opacity, blend mode, rounded corners and colour adjustments.
+- Every layer has opacity and a blend mode, and all but ink and text can have rounded corners. Pictures, videos, screens, text and camera 2 also have brightness, contrast, saturation, hue and blur; the webcam has its own in the **camera** tab.
 - **Background**: select the camera layer and choose **blur** or **remove**. A removed background shows whatever is under the camera layer, so **virtual background...** just puts a picture underneath and switches remove on.
 - **Pinch to grab**: while drawing is on, pinch your thumb and index finger over a sticker to move it with your hand.
 - **Scenes**: keep several setups (say "main" and "brb") and switch with the chips or **ctrl + alt + 1-9**, with an optional crossfade (app tab).
@@ -63,19 +63,19 @@ Inside the scrawl window, ctrl+z / ctrl+shift+z also undo and redo.
 
 ## troubleshooting
 
-- **Scrawl Camera doesn't show up in Discord:** install it from the output tab, then restart Discord (it only lists cameras at startup).
+- **Scrawl Camera doesn't show up in Discord:** install it from the output tab, then restart Discord.
 - **"camera is off" card in Discord:** scrawl isn't running or "send to virtual camera" is off.
-- **Discord shows a black bar on the sides:** you changed the output size while Discord had the camera open. Switch the camera off and on in Discord.
+- **The picture stays small or soft after you changed the output size:** Discord keeps the size it opened the camera with. Switch the camera off and on in Discord.
 - **"camera is busy" in scrawl:** another app has your webcam. Close it, or pick a different webcam in the camera tab. Don't pick Scrawl Camera as scrawl's own input.
 - **Your hand isn't found, or the signs aren't recognised:** come closer. An open hand should be about a third of the picture high; further away, the fingers read as folded. Show your open hand first, then make the sign. Light from the front helps.
 - **Random things get drawn:** raise detection confidence, or set the drawing hand.
 - **Lines are shaky / laggy:** raise / lower smoothing.
 - **Background removal looks rough:** raise edge softness on the camera layer, and light yourself from the front. It runs on the gpu; if it can't, it falls back to the cpu automatically.
-- **A screen layer says "capture ended":** the window was closed or minimised. Select the layer and pick it again.
-- **Uninstalling:** press **remove** in the output tab first, then uninstall scrawl from Windows settings.
+- **A screen layer says "capture ended":** the window was closed. Select the layer and pick it again.
+- **Uninstalling:** press **remove** in the output tab first, then uninstall scrawl from Windows settings. The uninstaller leaves the camera where it is. If you forgot, install scrawl again, press **remove**, and uninstall.
 
 ## how the camera and the tests work
 
 The virtual camera is [`native/`](../native): a fork of [tshino/softcam](https://github.com/tshino/softcam) (MIT) built with CMake for x64 and Win32. The fork renames the device to Scrawl Camera with its own CLSID, keeps it openable while scrawl is closed (placeholder frame, remembered format), adds an RGBA send path so the app can hand over canvas pixels directly, and letterboxes when the sender's size changes under an open consumer.
 
-CI (`.github/workflows/build.yml`, windows-latest) builds and registers both DLLs, captures from the device with ffmpeg to check colours, orientation and scaling, then runs the packaged app against a fake webcam clip (peace sign, then a pointing hand), runs the in-app camera install, and checks the drawn ink arrives in Scrawl Camera. A layered run (`test/scene-fixture.mjs e2e`) puts a removed background over a green layer plus a picture, gif, webm, mp4, second camera, screen capture and text at known spots, and checks each one in the captured stream. Tags `v*` publish the setup and portable exes.
+CI (`.github/workflows/build.yml`, windows-latest) builds and registers both DLLs, captures from the device with ffmpeg to check colours, orientation and scaling, then runs the packaged app against a fake webcam clip (peace sign, then a pointing hand), runs the in-app camera install from a folder with spaces, quotes and umlauts in its name, and checks the drawn ink arrives in Scrawl Camera. It also takes the camera out again, looks for connections to the internet while scrawl runs, and starts the app with a damaged settings file and a second time. A layered run (`test/scene-fixture.mjs e2e`) puts a removed background over a green layer plus a picture, gif, webm, mp4, second camera, screen capture and text at known spots, and checks each one in the captured stream. Tags `v*` publish the setup and portable exes with their SHA-256 sums.

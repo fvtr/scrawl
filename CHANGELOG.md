@@ -10,7 +10,7 @@
 - a hand that opens for a moment on its way to another sign wipes nothing
 - undo and clear in the middle of a line do what you expect
 - half transparent and fading lines are smooth: no more beads where their pieces overlap. long neon lines and undo after a lot of drawing are quick
-- the start button is no longer cut off in the smallest window
+- the start button is no longer cut off in the smallest window, and the window no longer opens larger than the screen
 - empty and broken files say so, huge pictures no longer eat the memory, videos you can't see are paused
 - svg pictures open. before, every svg said "couldn't open"
 - the spell checker is off: on windows it would have downloaded dictionaries. web requests are blocked altogether now

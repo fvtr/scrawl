@@ -26,7 +26,7 @@ every gesture, layer, key and setting is in the [manual](docs/manual.md).
 ## get it
 
 1. download `scrawl-x.y.z-setup.exe`, or the portable one, from the [releases](../../releases).
-2. open it. the exe isn't signed, so windows may say "windows protected your pc": **more info**, then **run anyway**.
+2. open it. the exe isn't signed, so windows may say "windows protected your pc": **more info**, then **run anyway**. SHA256SUMS.txt has the checksums.
 3. in the **output** tab, press **install camera**. windows asks for admin rights once, because a camera has to be registered with the system.
 4. in discord: settings, voice & video, camera, **Scrawl Camera**. restart discord if it isn't in the list yet.
 

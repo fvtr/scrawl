@@ -1,6 +1,6 @@
 # third party notices
 
-scrawl itself is MIT, see `LICENSE`. it is built on the work below. Electron and Chromium bring their own notices, which lie next to the app as `LICENSE.electron.txt` and `LICENSES.chromium.html`.
+scrawl itself is MIT, see `LICENSE`. it is built on the work below. Electron and Chromium bring their own notices, which lie next to the app as `LICENSE.electron.txt` and `LICENSES.chromium.html`. FFmpeg (LGPL 2.1 or later) is in there too: it is the `ffmpeg.dll` that comes with Electron, unchanged.
 
 ## softcam
 
