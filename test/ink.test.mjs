@@ -63,3 +63,25 @@ test('empty strokes are dropped', () => {
   assert.equal(ink.end('a'), null);
   assert.equal(ink.strokes.length, 0);
 });
+
+test('undo in the middle of a line takes only that line', () => {
+  const ink = new Ink();
+  stroke(ink);
+  ink.begin('a', DEFAULTS);
+  ink.add('a', 0.5, 0.5, 0);
+  assert.equal(ink.undo(), true);
+  assert.equal(ink.count, 1);
+  assert.equal(ink.isDrawing('a'), false);
+});
+
+test('clear in the middle of a line takes it too, and undo brings both back', () => {
+  const ink = new Ink();
+  stroke(ink);
+  ink.begin('a', DEFAULTS);
+  ink.add('a', 0.5, 0.5, 0);
+  assert.equal(ink.clear(), true);
+  assert.equal(ink.count, 0);
+  assert.equal(ink.isDrawing('a'), true, 'the pen writes on');
+  ink.undo();
+  assert.equal(ink.count, 2);
+});

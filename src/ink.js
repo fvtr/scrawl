@@ -87,7 +87,14 @@ export class Ink {
   }
 
   undo() {
+    // a line that is still being drawn is the last thing you did
+    const open = [...this.active.values()].some((s) => s.points.length);
     for (const k of [...this.active.keys()]) this.cancel(k);
+    if (open) {
+      this.dirty = true;
+      this.version++;
+      return true;
+    }
     const op = this.ops.pop();
     if (!op) return false;
     if (op.type === 'stroke') {
@@ -114,7 +121,15 @@ export class Ink {
   }
 
   clear() {
-    for (const k of [...this.active.keys()]) this.cancel(k);
+    for (const [k, s] of [...this.active]) {
+      if (s.kind !== 'pen') {
+        this.cancel(k);
+        continue;
+      }
+      // a line in the middle of being drawn goes too, and the pen writes on
+      if (s.points.length) this.strokes.push({ ...s, id: nextId++, end: performance.now() });
+      s.points = [];
+    }
     if (this.strokes.length === 0) return false;
     this.ops.push({ type: 'clear', prev: this.strokes });
     this.redoOps.length = 0;
