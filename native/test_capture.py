@@ -77,7 +77,7 @@ if f:
 
 # 3. sender at the same size: exact colours and orientation
 set_last_format(640, 480)
-sender = subprocess.Popen([CAMTEST, "640", "480", "8"], stdout=subprocess.PIPE, text=True)
+sender = subprocess.Popen([CAMTEST, "640", "480", "12"], stdout=subprocess.PIPE, text=True)
 time.sleep(1.0)
 f = capture(3, "pattern")
 out, _ = sender.communicate(timeout=30)
@@ -96,9 +96,11 @@ set_last_format(1280, 720)
 cap = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "dshow", "-i", DEVICE, "-t", "7",
                         "-update", "1", "late.png"], stderr=subprocess.PIPE, text=True)
 time.sleep(2.0)
-sender = subprocess.Popen([CAMTEST, "640", "480", "8"], stdout=subprocess.PIPE, text=True)
+# longer than any capture: one that starts slowly must not end on the placeholder
+sender = subprocess.Popen([CAMTEST, "640", "480", "60"], stdout=subprocess.DEVNULL)
 cap.wait(timeout=40)
-sender.wait(timeout=30)
+sender.kill()
+sender.wait()
 if os.path.exists("late.png"):
     w, h = probe_size("late.png")
     raw = subprocess.run([FFMPEG, "-v", "error", "-i", "late.png", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
@@ -116,7 +118,7 @@ else:
 # 5. sender deletes and re-creates its camera while a consumer is attached
 #    (the app does this after install / output size change)
 set_last_format(640, 480)
-sender = subprocess.Popen([CAMTEST, "640", "480", "10", "3"], stdout=subprocess.PIPE, text=True)
+sender = subprocess.Popen([CAMTEST, "640", "480", "14", "3"], stdout=subprocess.PIPE, text=True)
 time.sleep(1.0)
 cap = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "dshow", "-i", DEVICE, "-t", "6",
                         "-update", "1", "recreate_attached.png"], stderr=subprocess.PIPE, text=True)
@@ -134,7 +136,7 @@ else:
     check("recreate attached capture", False)
 
 # 6. consumer opens only after the sender re-created its camera
-sender = subprocess.Popen([CAMTEST, "640", "480", "9", "1.5"], stdout=subprocess.PIPE, text=True)
+sender = subprocess.Popen([CAMTEST, "640", "480", "14", "1.5"], stdout=subprocess.PIPE, text=True)
 time.sleep(3.0)
 f = capture(3, "recreate_after")
 out, _ = sender.communicate(timeout=30)
