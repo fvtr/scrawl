@@ -8,6 +8,7 @@
 - no camera, a refused one or an unplugged one: pictures, text and scenes keep going, scrawl says what is wrong and carries on when the camera is back
 - a damaged settings file no longer stops the app. it is kept as settings.broken.json
 - a hand that opens for a moment on its way to another sign wipes nothing
+- the eraser is as big as your palm and the pen a bit thicker, on a fresh install. your old sizes stay
 - undo and clear in the middle of a line do what you expect
 - half transparent and fading lines are smooth: no more beads where their pieces overlap. long neon lines and undo after a lot of drawing are quick
 - the start button is no longer cut off in the smallest window, and the window no longer opens larger than the screen

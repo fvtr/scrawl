@@ -7,14 +7,14 @@ import { BRUSHES } from './ink.js';
 export const DEFAULTS = {
   // draw
   color: '#ffe14d',
-  size: 8,
+  size: 14,
   opacity: 1,
   brush: 'pen',
   smoothing: 0.55,
   taper: true,
   outline: false,
   fade: 0, // ms, 0 = ink stays
-  eraserSize: 70,
+  eraserSize: 180, // about a palm
   palmErase: true,
   trimMs: 70,
   palette: ['#ffe14d', '#ff4d6d', '#4dd2ff', '#7dff6b', '#c58bff', '#ffffff', '#111111'],
