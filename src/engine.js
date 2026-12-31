@@ -8,6 +8,8 @@ const REF_W = 1280;
 const REF_H = 720;
 const LOST_MS = 160;
 const SIGN_GRACE_MS = 140;
+const WIPE_MS = 100; // a hand that opens for a moment on its way to another pose wipes nothing
+const SAME_HAND = 0.4; // of the picture's width: further apart, it is another hand
 
 export class Engine {
   constructor(settings, ink, { onToggle, onClear, grab } = {}) {
@@ -22,6 +24,7 @@ export class Engine {
     this.lastToggle = -Infinity;
     this.lastClear = -Infinity;
     this.hue = 0;
+    this.nextHand = 1;
   }
 
   setSettings(s) {
@@ -54,7 +57,7 @@ export class Engine {
     const seen = new Set();
     const view = { cursors: [], holds: [], pose: 'none', hands: detected.length };
 
-    const keys = assignKeys(detected, this.hands);
+    const keys = this.follow(detected);
     detected.forEach((d, i) => {
       const key = keys[i];
       seen.add(key);
@@ -74,7 +77,7 @@ export class Engine {
       const tip = map(d.image[8].x, d.image[8].y);
       const palmImg = avg(d.image, [0, 5, 9, 13, 17]);
       const palm = map(palmImg.x, palmImg.y);
-      h.anchor = palm;
+      h.at = palmImg;
 
       // --- toggle sign (works whether drawing is on or off)
       const toggleNow = allowed && isSign(c, s.toggleSign);
@@ -114,7 +117,8 @@ export class Engine {
         h.pendingSince = t;
       }
       const need = mode === 'pen' || mode === 'erase' || mode === 'grab' ? s.downFrames : s.upFrames;
-      if (h.pendingMode !== h.mode && h.pendingCount >= need) {
+      const early = mode === 'erase' && t - h.pendingSince < WIPE_MS;
+      if (h.pendingMode !== h.mode && h.pendingCount >= need && !early) {
         this.transition(key, h, h.pendingMode, h.pendingSince);
       }
 
@@ -173,6 +177,25 @@ export class Engine {
     return view;
   }
 
+  /**
+   * Which known hand is which, by where it was last. MediaPipe's own left /
+   * right label jumps between frames, so it can't carry a line.
+   */
+  follow(detected) {
+    const at = detected.map((d) => avg(d.image, [0, 5, 9, 13, 17]));
+    const pairs = [];
+    at.forEach((p, i) => {
+      for (const [key, h] of this.hands) {
+        const far = Math.hypot(h.at.x - p.x, h.at.y - p.y);
+        if (far < SAME_HAND) pairs.push({ i, key, far });
+      }
+    });
+    pairs.sort((a, b) => a.far - b.far);
+    const keys = new Array(detected.length).fill(null);
+    for (const { i, key } of pairs) if (keys[i] === null && !keys.includes(key)) keys[i] = key;
+    return keys.map((key) => key ?? `hand-${this.nextHand++}`);
+  }
+
   signHold(h, name, active, t, holdMs) {
     const st = h[name];
     if (active) {
@@ -229,7 +252,7 @@ function newHand(s) {
     prev: null,
     w: 1,
     last: null,
-    anchor: null,
+    at: null, // the palm, in the camera picture
     grabbing: false,
     grabTried: false,
   };
@@ -243,32 +266,4 @@ function avg(lm, idx) {
     y += lm[i].y;
   }
   return { x: x / idx.length, y: y / idx.length };
-}
-
-/**
- * Stable keys across frames: by handedness label, falling back to the nearest
- * previous anchor when both hands carry the same label.
- */
-function assignKeys(detected, known) {
-  const labels = detected.map((d) => d.label || 'Hand');
-  if (new Set(labels).size === labels.length) return labels;
-  const used = new Set();
-  return detected.map((d) => {
-    const p = avg(d.image, [0, 5, 9, 13, 17]);
-    let best = null;
-    let bestD = Infinity;
-    for (const [key, h] of known) {
-      if (used.has(key) || !h.anchorImg) continue;
-      const dd = Math.hypot(h.anchorImg.x - p.x, h.anchorImg.y - p.y);
-      if (dd < bestD) {
-        bestD = dd;
-        best = key;
-      }
-    }
-    const key = best || `${d.label}-${used.size}`;
-    used.add(key);
-    const h = known.get(key);
-    if (h) h.anchorImg = p;
-    return key;
-  });
 }

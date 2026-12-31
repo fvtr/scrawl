@@ -158,3 +158,49 @@ test('pinch over nothing just hovers', () => {
   play('fist', 200);
   assert.equal(ink.strokes.length, 0);
 });
+
+test('a hand that changes its left / right label keeps its line and its sign', () => {
+  const { ink, engine } = rig();
+  let t = 1000;
+  const frames = (pose, n, move = 0) => {
+    for (let i = 0; i < n; i++, t += FRAME) {
+      const h = makeHand(POSES[pose], { at: [0.4 + move * i, 0.5] });
+      engine.update([{ ...h, label: i % 4 < 2 ? 'Left' : 'Right' }], t, map);
+    }
+  };
+  frames('rock', 20);
+  assert.equal(engine.drawing, true);
+  frames('fist', 6);
+  frames('point', 30, 0.01);
+  frames('fist', 6);
+  assert.equal(ink.strokes.length, 1);
+});
+
+test('two hands with the same label draw two lines and never swap', () => {
+  const { ink, engine } = rig({ maxHands: 2 });
+  engine.setDrawing(true, 0);
+  for (let i = 0; i < 30; i++) {
+    const a = makeHand(POSES.point, { at: [0.2 + i * 0.004, 0.5] });
+    const b = makeHand(POSES.point, { at: [0.8 - i * 0.004, 0.5] });
+    const both = [{ ...a, label: 'Left' }, { ...b, label: 'Left' }];
+    engine.update(i % 3 ? both : both.reverse(), 1000 + i * FRAME, map);
+  }
+  engine.setDrawing(false, 3000);
+  assert.equal(ink.strokes.length, 2);
+  for (const s of ink.strokes) {
+    const xs = s.points.map((p) => p.x);
+    assert.ok(Math.max(...xs) - Math.min(...xs) < 0.2, 'each line stays with its hand');
+  }
+});
+
+test('a hand that is open for one moment wipes nothing', () => {
+  const { ink, play } = rig();
+  play('rock', 700);
+  play('fist', 200);
+  play('palm', 100);
+  play('fist', 200);
+  assert.equal(ink.strokes.length, 0);
+  play('palm', 300);
+  play('fist', 200);
+  assert.equal(ink.strokes[0]?.kind, 'erase');
+});
