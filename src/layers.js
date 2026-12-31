@@ -164,6 +164,34 @@ export function cloneScene(scene, name) {
   return copy;
 }
 
+/** Saved scenes with everything broken taken out or set back to its default. */
+export function cleanScenes(scenes) {
+  if (!Array.isArray(scenes)) return [];
+  const ids = new Set();
+  const fresh = (id, prefix) => {
+    const ok = typeof id === 'string' && id && !ids.has(id) ? id : uid(prefix);
+    ids.add(ok);
+    return ok;
+  };
+  return scenes
+    .filter((sc) => sc && Array.isArray(sc.layers))
+    .map((sc) => ({
+      ...sc,
+      id: fresh(sc.id, 's'),
+      name: typeof sc.name === 'string' && sc.name ? sc.name : 'scene',
+      layers: sc.layers.filter((l) => l && Object.hasOwn(LAYER_TYPES, l.type)).map((l) => {
+        const out = { ...l, id: fresh(l.id, 'l') };
+        for (const [k, v] of Object.entries(makeLayer(l.type))) {
+          if (k === 'id' || (typeof l[k] === typeof v && l[k] !== null)) continue;
+          out[k] = v;
+        }
+        if (out.w <= 0) out.w = 0.3;
+        if (out.h <= 0) out.h = 0.3;
+        return out;
+      }),
+    }));
+}
+
 // ---------------------------------------------------------------------
 // geometry (pixels in output space)
 // ---------------------------------------------------------------------
@@ -357,12 +385,6 @@ export function coverCrop(sw, sh, bw, bh, zoom = 1, panX = 0, panY = 0) {
   const maxX = (sw - cw) / 2;
   const maxY = (sh - ch) / 2;
   return { sx: maxX + panX * maxX, sy: maxY + panY * maxY, sw: cw, sh: ch };
-}
-
-/** Upgrades settings saved by older versions to the scene model. */
-export function migrateScenes(saved) {
-  if (Array.isArray(saved?.scenes) && saved.scenes.length) return null;
-  return [makeScene('main')];
 }
 
 /** Fills tokens like {time} / {date} in text layers. */

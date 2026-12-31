@@ -1,6 +1,8 @@
 // Defaults + option lists. Saved settings are merged over these on load, so
 // new keys added in later versions get their default automatically.
-import { makeScene } from './layers.js';
+import { makeScene, cleanScenes } from './layers.js';
+import { SIGNS } from './gestures.js';
+import { BRUSHES } from './ink.js';
 
 export const DEFAULTS = {
   // draw
@@ -63,9 +65,9 @@ export const DEFAULTS = {
   vcamEnabled: true,
   vcamResolution: '1280x720',
   vcamFps: 30,
-  // discord mirrors the camera, so the whole frame is pre-flipped on its way
-  // to Scrawl Camera. the preview and snapshots stay unflipped.
-  flipOutput: true,
+  // off: discord and zoom mirror only what you see of yourself, everybody else
+  // gets the picture as it is sent. the preview and snapshots never flip.
+  flipOutput: false,
 
   // app
   keepInTray: true,
@@ -95,16 +97,59 @@ export function parseRes(r) {
   return { w: w || 1280, h: h || 720 };
 }
 
+const hex = (v) => /^#[0-9a-f]{6}$/i.test(v);
+const within = (lo, hi) => (v) => v >= lo && v <= hi;
+const oneOf = (...list) => (v) => list.includes(v);
+/** What a saved value has to look like. One that doesn't gets its default back: the file may be damaged or edited by hand. */
+const VALID = {
+  color: hex,
+  size: within(2, 40),
+  opacity: within(0.1, 1),
+  brush: (v) => Object.hasOwn(BRUSHES, v),
+  smoothing: within(0, 1),
+  fade: within(0, 600000),
+  eraserSize: within(30, 220),
+  trimMs: within(0, 200),
+  palette: (v) => Array.isArray(v) && v.length > 0 && v.length <= 7 && v.every(hex),
+  toggleSign: (v) => Object.hasOwn(SIGNS, v),
+  clearSign: (v) => v === 'none' || Object.hasOwn(SIGNS, v),
+  holdMs: within(200, 1500),
+  cooldownMs: within(0, 5000),
+  clearHoldMs: within(500, 3000),
+  penTrigger: oneOf('point', 'pinch'),
+  hand: oneOf('any', 'left', 'right'),
+  maxHands: oneOf(1, 2),
+  downFrames: within(1, 10),
+  upFrames: within(1, 10),
+  detectConfidence: within(0.3, 0.9),
+  trackConfidence: within(0.3, 0.9),
+  delegate: oneOf('GPU', 'CPU'),
+  inkSpace: oneOf('camera', 'frame'),
+  resolution: oneOf('640x480', '1280x720', '1920x1080'),
+  fps: oneOf(15, 24, 30, 60),
+  brightness: within(50, 150),
+  contrast: within(50, 150),
+  saturation: within(0, 200),
+  look: (v) => Object.hasOwn(LOOKS, v),
+  zoom: within(1, 3),
+  panX: within(-1, 1),
+  panY: within(-1, 1),
+  sceneFade: within(0, 5000),
+  vcamResolution: (v) => RESOLUTIONS.includes(v),
+  vcamFps: oneOf(15, 24, 30, 60),
+};
+
 export function merge(saved) {
   const out = { ...DEFAULTS };
   if (saved && typeof saved === 'object') {
     for (const k of Object.keys(DEFAULTS)) {
-      if (k in saved && (typeof saved[k] === typeof DEFAULTS[k] || DEFAULTS[k] === null)) out[k] = saved[k];
+      if (k in saved && (typeof saved[k] === typeof DEFAULTS[k] || DEFAULTS[k] === null) && (!VALID[k] || VALID[k](saved[k]))) out[k] = saved[k];
     }
     // 0.1: separate preview / output mirroring became one switch
     if (typeof saved.mirrorOutput === 'boolean' && !('mirror' in saved)) out.mirror = saved.mirrorOutput;
   }
-  if (!Array.isArray(out.scenes) || !out.scenes.length) out.scenes = [makeScene('main')];
+  out.scenes = cleanScenes(out.scenes);
+  if (!out.scenes.length) out.scenes = [makeScene('main')];
   if (!out.scenes.some((sc) => sc.id === out.sceneId)) out.sceneId = out.scenes[0].id;
   return out;
 }
