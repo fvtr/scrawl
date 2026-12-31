@@ -10,7 +10,7 @@
     cancel: async () => {},
   };
   window.MediaStreamTrackProcessor = class { readable = { getReader: () => reader }; };
-  const track = { label: 'Wooden webcam', getSettings: () => ({ width: 1280, height: 720, frameRate: 30, deviceId: 'wood' }), stop() {} };
+  const track = { label: 'Wooden webcam', getSettings: () => ({ width: 1280, height: 720, frameRate: 30, deviceId: 'wood' }), addEventListener() {}, stop() {} };
   Object.defineProperty(navigator, 'mediaDevices', { value: {
     enumerateDevices: async () => [{ kind: 'videoinput', deviceId: 'wood', label: track.label }],
     getUserMedia: async () => ({ getVideoTracks: () => [track], getTracks: () => [track] }),

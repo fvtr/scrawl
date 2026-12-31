@@ -207,7 +207,7 @@ if r:
         lives = [l for l in r.get("layers") or [] if l.get("live")]
         check("live sources running", lives and all(l["live"]["frame"] for l in lives), lives)
     print("speed on this runner:", r.get("fps"), "fps, median ms per frame", r.get("cost"), flush=True)
-    check("app saw the consumer connect", vc.get("connected") or (r.get("vcamConnectedEver")), vc.get("connected"))
+    check("app saw the consumer connect", vc.get("connected") or (r.get("vcamConnectedEver")), "still connected" if vc.get("connected") else "and go again")
     check("toggled on by gesture", any(t.get("on") for t in r.get("toggles", [])), r.get("toggles"))
 
 watcher.join(15)
