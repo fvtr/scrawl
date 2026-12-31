@@ -49,6 +49,8 @@ const state = {
   liveErrors: new Map(),
   liveStarting: new Set(),
   lastFrame: 0,
+  lastSeen: 0,
+  silent: 0,
   lastTry: 0,
   panelDirty: false,
 };
@@ -216,7 +218,12 @@ async function devicesChanged() {
 /** Once a second: notices a camera that fell silent (sleep does that) and fetches one that went away. */
 function watchCamera(now) {
   if (startingCamera) return;
-  if (camera.running && now - state.lastFrame > 5000 && now - state.lastTry > 5000) {
+  // counted in calls, not in time: while the hand model loads nothing runs at
+  // all, and that isn't the camera's fault
+  state.silent = state.lastFrame === state.lastSeen ? state.silent + 1 : 0;
+  state.lastSeen = state.lastFrame;
+  if (camera.running && state.silent >= 5) {
+    state.silent = 0;
     state.lastTry = now;
     cameraLost();
   } else if (state.cameraError && state.cameraError.name !== 'NotAllowedError' && now - state.lastTry > 4000) {
@@ -1505,7 +1512,7 @@ function vcamCard() {
     } else if (state.vcam.open) {
       dot += ' ok';
       title = 'ready';
-      body = ['in discord, open settings, voice & video, and pick ', el('b', {}, 'Scrawl Camera'), '.'];
+      body = ['in discord, open settings, voice & video, and pick ', el('b', {}, 'Scrawl Camera'), '. not in the list? restart discord.'];
     } else if (!s.vcamEnabled) {
       title = 'paused';
       body = ['sending is turned off below.'];

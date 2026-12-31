@@ -20,7 +20,7 @@
   --line-strong: oklch(1 0 0 / 0.13);
   --text: oklch(0.95 0.008 95);
   --muted: oklch(0.72 0.01 95);
-  --faint: oklch(0.56 0.01 95);
+  --faint: oklch(0.64 0.01 95);
   --accent: oklch(0.91 0.17 115);
   --accent-ink: oklch(0.22 0.04 115);
   --danger: oklch(0.7 0.17 25);
@@ -246,6 +246,10 @@ button {
 .empty[hidden] {
   display: none;
 }
+/* the guide stands in the right half: the message moves out from under it */
+.empty:has(~ .onboard:not([hidden])) {
+  right: 304px;
+}
 .empty-title {
   font-size: 15px;
   font-weight: 550;
@@ -350,6 +354,7 @@ button {
 
 .custom-color {
   position: relative;
+  flex: none;
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -917,9 +922,22 @@ input[type='range']:active::-webkit-slider-thumb {
   }
 }
 
+/* down to the smallest window, with the start button always whole */
 @media (max-width: 1180px) {
+  .tools {
+    gap: 9px;
+    padding-inline: 14px;
+  }
+  .tools .sep,
+  .tools .tool-dot,
+  .draw-btn kbd {
+    display: none;
+  }
+  .tools .icon-btn {
+    width: 31px;
+  }
   .tool-range input {
-    width: 84px;
+    width: 72px;
   }
   .hint-sign {
     display: none;
