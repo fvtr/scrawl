@@ -1,0 +1,10 @@
+node_modules/
+dist/
+src/vendor/
+native/build/
+native/out/
+test/out/
+*.y4m
+*.mjpeg
+.DS_Store
+vcam/

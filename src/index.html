@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob: mediastream:; worker-src 'self' blob:" />
+    <title>scrawl</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="top">
+        <div class="brand">
+          <span class="wordmark">scrawl</span>
+          <button class="mode" id="mode" type="button" aria-pressed="false" title="toggle drawing">
+            <span class="mode-dot"></span>
+            <span class="mode-label" id="modeLabel">paused</span>
+            <span class="mode-fill" id="modeFill"></span>
+          </button>
+          <span class="hint-sign" id="signHint"></span>
+        </div>
+        <div class="stats">
+          <span class="stat" id="statVcam" hidden><span class="dot"></span><span id="statVcamText"></span></span>
+          <span class="stat mono" id="statFps">-- fps</span>
+        </div>
+      </header>
+
+      <main class="stage" id="stage">
+        <div class="frame" id="frame">
+          <canvas id="scene"></canvas>
+          <canvas id="overlay"></canvas>
+          <div class="pose" id="pose" hidden><span id="poseGlyph"></span><span id="poseName"></span></div>
+          <div class="empty" id="empty">
+            <div class="empty-title" id="emptyTitle">starting camera</div>
+            <div class="empty-sub" id="emptySub"></div>
+            <button class="btn" id="emptyRetry" type="button" hidden>try again</button>
+          </div>
+          <div class="onboard" id="onboard" hidden>
+            <div class="onboard-row"><span class="g" id="obSign">🤘</span><span>hold <b id="obSignName">rock</b> to start or stop drawing</span></div>
+            <div class="onboard-row"><span class="g">☝️</span><span>point with one finger to draw</span></div>
+            <div class="onboard-row"><span class="g">✊</span><span>any other pose lifts the pen</span></div>
+            <div class="onboard-row"><span class="g">🖐</span><span>open palm erases</span></div>
+            <div class="onboard-cam" id="obCam" hidden>
+              <span>to use scrawl in discord, install <b>Scrawl Camera</b> once</span>
+              <button class="btn btn-accent" id="obInstall" type="button">install camera</button>
+            </div>
+            <button class="btn btn-quiet" id="obClose" type="button">got it</button>
+          </div>
+        </div>
+      </main>
+
+      <footer class="tools" id="tools">
+        <div class="swatches" id="swatches" role="radiogroup" aria-label="ink colour"></div>
+        <label class="custom-color" title="custom colour">
+          <input type="color" id="colorPick" aria-label="custom colour" />
+        </label>
+        <div class="sep"></div>
+        <label class="tool-range" title="brush size">
+          <span class="tool-dot" id="sizeDot"></span>
+          <input type="range" id="sizeQuick" min="2" max="40" step="1" aria-label="brush size" />
+        </label>
+        <div class="sep"></div>
+        <div class="tool-group">
+          <button class="icon-btn" id="undo" type="button" title="undo (ctrl+z)" aria-label="undo">
+            <svg viewBox="0 0 20 20"><path d="M7.5 5 3.75 8.75 7.5 12.5M4 8.75h7.5a4.5 4.5 0 0 1 0 9H9" /></svg>
+          </button>
+          <button class="icon-btn" id="redo" type="button" title="redo (ctrl+shift+z)" aria-label="redo">
+            <svg viewBox="0 0 20 20"><path d="M12.5 5l3.75 3.75L12.5 12.5M16 8.75H8.5a4.5 4.5 0 0 0 0 9H11" /></svg>
+          </button>
+          <button class="icon-btn" id="clear" type="button" title="clear" aria-label="clear">
+            <svg viewBox="0 0 20 20"><path d="M4.5 6h11M8 6V4.5h4V6M6 6l.75 10h6.5L14 6" /></svg>
+          </button>
+          <button class="icon-btn" id="snap" type="button" title="save snapshot" aria-label="save snapshot">
+            <svg viewBox="0 0 20 20"><path d="M3.5 7.25A1.75 1.75 0 0 1 5.25 5.5h1.5l1-1.5h4.5l1 1.5h1.5a1.75 1.75 0 0 1 1.75 1.75v6.5A1.75 1.75 0 0 1 14.75 15.5h-9.5A1.75 1.75 0 0 1 3.5 13.75z" /><circle cx="10" cy="10.25" r="2.6" /></svg>
+          </button>
+        </div>
+        <div class="spacer"></div>
+        <button class="draw-btn" id="drawBtn" type="button" aria-pressed="false">
+          <span class="draw-btn-label" id="drawBtnLabel">start drawing</span>
+          <kbd id="drawBtnKey"></kbd>
+        </button>
+      </footer>
+
+      <aside class="side">
+        <nav class="tabs" role="tablist" id="tabs"></nav>
+        <div class="panel" id="panel" role="tabpanel"></div>
+      </aside>
+    </div>
+    <div class="modal" id="picker" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
+        <div class="modal-head">
+          <span class="modal-title" id="pickerTitle">pick a screen or window</span>
+          <button class="icon-btn" id="pickerClose" type="button" aria-label="close">
+            <svg viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" /></svg>
+          </button>
+        </div>
+        <div class="picker-grid" id="pickerGrid"></div>
+      </div>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

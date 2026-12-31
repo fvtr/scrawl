@@ -1,0 +1,99 @@
+{
+  "name": "scrawl",
+  "productName": "scrawl",
+  "version": "0.2.2",
+  "private": true,
+  "description": "Draw in the air with your finger on your webcam. Discord, Zoom and OBS see it as a normal camera.",
+  "homepage": "https://github.com/fvtr/scrawl",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fvtr/scrawl.git"
+  },
+  "author": "fvtr",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "vendor": "node scripts/vendor.mjs",
+    "postinstall": "node scripts/vendor.mjs",
+    "test": "node --test test/*.test.mjs",
+    "fixture": "sh scripts/make-fixture.sh",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:win:dir": "electron-builder --win --dir --publish never"
+  },
+  "dependencies": {
+    "koffi": "^3.3.3"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "@mediapipe/tasks-vision": "1.1.1",
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  },
+  "allowScripts": {
+    "koffi@3.3.3": true
+  },
+  "build": {
+    "appId": "com.future.scrawl",
+    "productName": "scrawl",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "models/**/*",
+      "assets/**/*",
+      "package.json",
+      "!src/vendor/mediapipe/wasm/vision_wasm_nosimd_internal.*"
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**",
+      "node_modules/@koromix/**"
+    ],
+    "extraResources": [
+      {
+        "from": "vcam",
+        "to": "vcam",
+        "filter": [
+          "**/*.dll"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "artifactName": "scrawl-${version}-setup.exe",
+      "oneClick": true,
+      "perMachine": false
+    },
+    "portable": {
+      "artifactName": "scrawl-${version}-portable.exe"
+    },
+    "extraFiles": [
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
+      },
+      "THIRD_PARTY_NOTICES.md"
+    ]
+  }
+}
