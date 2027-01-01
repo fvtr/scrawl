@@ -9,7 +9,7 @@
     "type": "git",
     "url": "git+https://github.com/fvtr/scrawl.git"
   },
-  "author": "fvtr",
+  "author": "fvtr <contact@fvtvrc.com> (https://fvtvrc.com)",
   "license": "MIT",
   "main": "main.js",
   "scripts": {
